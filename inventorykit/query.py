@@ -1,6 +1,6 @@
 import copy #Para devolver copias profundas del filtro
 import math #Para rechazar Nan, Inf que no le gustan a SQL
-from .exceptions import InvalidFilterError #Excepcion para filtro mal armado
+from .exceptions import InvalidFilterError, InvalidProjectionError, InvalidSortError #Excepcion para filtro mal armado
 
 #Agrupamos los comparadores por grupos
 _COMPARISON_OPERATORS = {"$eq", "$ne", "$gt", "$gte", "$lt", "$lte"} # =, !=, >, >=, <, <=

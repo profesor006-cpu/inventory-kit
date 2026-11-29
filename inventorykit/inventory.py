@@ -3,6 +3,7 @@ from .storage import SQLiteStorage
 from .exceptions import ProductNotFoundError, ProductAlreadyExistsError, StockLeftError, InsufficientStockError
 from .models import Product, InventoryEvent, EventType
 import json
+from .exceptions import InvalidFilterError, InvalidProjectionError, InvalidSortError
 
 class Inventory:
     def __init__(self, path = ":memory:"):
@@ -174,7 +175,41 @@ class Inventory:
         pass
 
     def get_many(self, ids: list[str]) -> list[Product]:
-        pass
+        if type(ids) is not list:
+            raise TypeError("Se esperaba una lista de IDs")
+
+        for id in ids:
+            self._validate_text(id, "id")
+
+        if not ids:
+            return []
+
+        rows = self.find(
+            Filter({"id": {"$in": ids}})
+        )
+
+        products = {}
+
+        for row in rows:
+            products[row["id"]] = Product(
+                row["id"],
+                row["name"],
+                row["category"],
+                row["description"],
+                row["attributes"]
+            )
+
+        result = []
+
+        for id in ids:
+            if id not in products:
+                raise ProductNotFoundError(
+                    f"El producto {id} no existe"
+                )
+
+            result.append(products[id])
+
+        return result
 
     def delete_many(self, ids: list[str]) -> list[InventoryEvent]:
         pass
@@ -204,31 +239,87 @@ class Inventory:
         pass
 
     def find(self, filter: Filter | None = None, projection: Projection | None = None, sort: Sort | None = None, *, limit: int | None = None, skip: int = 0, include_inactive: bool = False) -> list[dict]:
-        pass
+        self._validate_query(filter, projection, sort)
+        self._validate_pagination(limit, skip)
+
+        rows = self._storage._find_products(
+        filter,
+        projection,
+        sort,
+        limit,
+        skip,
+        include_inactive
+        )
+
+        return self._rows_to_dicts(rows)
 
     def find_one(self, filter: Filter | None = None, projection: Projection | None = None, sort: Sort | None = None, *, include_inactive: bool = False) -> dict | None:
-        pass
+        rows = self.find(
+        filter,
+        projection,
+        sort,
+        limit=1,
+        include_inactive=include_inactive
+        )
+
+        return rows[0] if rows else None
 
     def find_events(self, filter: Filter | None = None, projection: Projection | None = None, sort: Sort | None = None, *, limit: int | None = None, skip: int = 0) -> list[dict]:
-        pass
+        self._validate_query(filter, projection, sort)
+        self._validate_pagination(limit, skip)
+
+        rows = self._storage._find_events(
+        filter,
+        projection,
+        sort,
+        limit,
+        skip
+        )
 
     def find_event(self, filter: Filter | None = None, projection: Projection | None = None, sort: Sort | None = None) -> dict | None:
-        pass
+        rows = self.find_events(
+        filter,
+        projection,
+        sort,
+        limit=1
+        )
+
+        return rows[0] if rows else None
 
     def count_products(self, filter: Filter | None = None, *, include_inactive: bool = False) -> int:
-        pass
+        self._validate_query(filter, None, None)
+
+        return self._storage._count_products(
+        filter,
+        include_inactive
+        )
 
     def count_events(self, filter: Filter | None = None) -> int:
-        pass
+        self._validate_query(filter, None, None)
+
+        return self._storage._count_events(filter)
 
     def _validate_query(self, filter: Filter | None, projection: Projection | None, sort: Sort | None) -> None:
-        pass
+        if filter is not None and not isinstance(filter, Filter):
+            raise InvalidFilterError("Filtro inválido")
+
+        if projection is not None and not isinstance(
+        projection, Projection):
+            raise InvalidProjectionError("Proyección inválida")
+
+        if sort is not None and not isinstance(sort, Sort):
+            raise InvalidSortError("Ordenamiento inválido")
 
     def _validate_update(self, changes: dict) -> None:
         pass
 
     def _validate_pagination(self, limit: int | None, skip: int) -> None:
-        pass
+        if limit is not None:
+            if type(limit) is not int or limit < 0:
+                raise ValueError("Limit inválido")
+
+        if type(skip) is not int or skip < 0:
+            raise ValueError("Skip inválido")
 
     def _validate_stock_adjustment(self, actual_quantity: int) -> None:
         pass
@@ -264,4 +355,16 @@ class Inventory:
         pass
 
     def _rows_to_dicts(self, rows: list) -> list[dict]:
-        pass
+        result = []
+
+        for row in rows:
+            item = dict(row)
+
+        if isinstance(item.get("attributes"), str):
+            item["attributes"] = json.loads(
+                item["attributes"]
+            )
+
+        result.append(item)
+
+        return result
