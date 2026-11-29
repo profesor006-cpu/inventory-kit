@@ -29,9 +29,16 @@ class InventoryData:
         pass
 
     def get_products(self, filter: Filter | None = None, projection: Projection | None = None) -> pd.DataFrame:
+        #Nota: Para la tarea 10 se precisa: DataFrame con la columna id, name y category (texto) y una fila por producto del catálogo.
+        #Nota: Para la tarea 10 se precisa: Si la fuente no tiene productos, devolver un DataFrame vacío (sin lanzar error).
         pass
 
     def get_events(self, filter: Filter | None = None, projection: Projection | None = None) -> pd.DataFrame:
+        #Nota: Para la tarea 10 se precisa:
+        #DataFrame con las columnas id, product_id, timestamp (datetime UTC), type, quantity (entero positivo), reason, unit_price, unit_cost.
+        #que acepte Filter({"type": "STOCK_REMOVED"}) (igualdad sobre type) tanto con Inventory como con fuentes externas.
+        #si no hay eventos, devolver un DataFrame vacío pero con todas esas columnas.
+        #Ademas: que acepte Filter({"type": {"$in": [lista de tipos]}}) (operador $in sobre type). 
         pass
 
     def get_stock_at(self, timestamp: str, filter: Filter | None = None) -> pd.DataFrame:
@@ -65,6 +72,7 @@ class InventoryData:
         pass
 
     def _events_to_dataframe(self, events: list) -> pd.DataFrame:
+        #Nota: Para la tarea 10 se precisa:reason, unit_price y unit_cost salen de los atributos del evento; la columna reason siempre existe (None si el evento no la tiene).
         pass
 
     def _rename_columns(self, df: pd.DataFrame, mapping: dict) -> pd.DataFrame:
@@ -77,6 +85,8 @@ class InventoryData:
         pass
 
     def _normalize_event_types(self, df: pd.DataFrame) -> pd.DataFrame:
+        #Nota: Para la tarea 10:
+        #los tipos quedan con los valores de EventType (STOCK_RECEIVED, STOCK_REMOVED, STOCK_ADJUSTED_IN, STOCK_ADJUSTED_OUT); la dirección la da el tipo y quantity es positiva.
         pass
 
     def _handle_missing_values(self, df: pd.DataFrame, kind: str) -> pd.DataFrame:
