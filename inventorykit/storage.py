@@ -2,6 +2,7 @@ from .query import Filter, Projection, Sort
 import sqlite3
 import json
 from typing import Any
+from .query import Filter, Projection, Sort, _QueryCompiler
 
 class SQLiteStorage:
 
@@ -131,16 +132,59 @@ class SQLiteStorage:
         return cursor.rowcount
 
     def _find_products(self, filter: Filter | None = None, projection: Projection | None = None, sort: Sort | None = None, limit: int | None = None, skip: int = 0, include_inactive: bool = False) -> list[dict]:
-        pass
+        compiler = _QueryCompiler()
+
+        sql, params = compiler._compile_query(
+            entity="events",
+            filter=filter,
+            projection=projection,
+            sort=sort,
+            limit=limit,
+            skip=skip
+        )
+
+        cursor = self._execute_query(sql, params)
+
+        columns = [column[0] for column in cursor.description]
+
+        return [
+            dict(zip(columns, row))
+            for row in cursor.fetchall()
+        ]
 
     def _find_events(self, filter: Filter | None = None, projection: Projection | None = None, sort: Sort | None = None, limit: int | None = None, skip: int = 0) -> list[dict]:
         pass
 
     def _count_products(self, filter: Filter | None = None, include_inactive: bool = False) -> int:
-        pass
+        compiler = _QueryCompiler()
+
+        sql, params = compiler._compile_query(
+        entity="products",
+        filter=filter,
+        projection=Projection({"id": 1}),
+        include_inactive=include_inactive
+        )   
+
+        count_sql = f"SELECT COUNT(*) FROM ({sql})"
+
+        cursor = self._execute_query(count_sql, params)
+
+        return cursor.fetchone()[0]
 
     def _count_events(self, filter: Filter | None = None) -> int:
-        pass
+        compiler = _QueryCompiler()
+
+        sql, params = compiler._compile_query(
+        entity="events",
+        filter=filter,
+        projection=Projection({"id": 1})
+        )
+
+        count_sql = f"SELECT COUNT(*) FROM ({sql})"
+
+        cursor = self._execute_query(count_sql, params)
+
+        return cursor.fetchone()[0]
 
     def _update_product(self, product_id: str, changes: dict) -> int:
         pass
@@ -155,7 +199,7 @@ class SQLiteStorage:
         pass
 
     def _execute_query(self, sql: str, parameters: list) -> sqlite3.Cursor:
-        pass
+        return self.conn.execute(sql, parameters)
 
     def _migrate_schema(self) -> None:
         pass

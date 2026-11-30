@@ -5,6 +5,7 @@ from .storage import SQLiteStorage
 from .exceptions import ProductNotFoundError, ProductAlreadyExistsError, StockLeftError, InsufficientStockError
 from .models import Product, InventoryEvent, EventType
 import json
+from .exceptions import InvalidFilterError, InvalidProjectionError, InvalidSortError
 
 class Inventory:
     def __init__(self, path = ":memory:"):
@@ -367,12 +368,9 @@ class Inventory:
     def get_many(self, ids: list[str]) -> list[Product]:
         if not isinstance(ids, list):
             raise TypeError("ids debe ser una lista de strings")
-
-    # Operación de lectura pura: respeta orden y repeticiones sin abrir transacción de escritura
-        result = []
         for item_id in ids:
-            result.append(self.get_one(item_id))
-        return result
+            self._validate_text(item_id, "id")
+        return [self.get_one(item_id) for item_id in ids]
 
     def delete_many(self, ids: list[str]) -> list[InventoryEvent]:
         if not isinstance(ids, list):
@@ -457,30 +455,108 @@ class Inventory:
         pass
 
     def find(self, filter: Filter | None = None, projection: Projection | None = None, sort: Sort | None = None, *, limit: int | None = None, skip: int = 0, include_inactive: bool = False) -> list[dict]:
-        pass
+        self._validate_query(filter, projection, sort)
+        self._validate_pagination(limit, skip)
+
+        rows = self._storage._find_products(
+        filter,
+        projection,
+        sort,
+        limit,
+        skip,
+        include_inactive
+        )
+
+        return self._rows_to_dicts(rows)
 
     def find_one(self, filter: Filter | None = None, projection: Projection | None = None, sort: Sort | None = None, *, include_inactive: bool = False) -> dict | None:
-        pass
+        rows = self.find(
+        filter,
+        projection,
+        sort,
+        limit=1,
+        include_inactive=include_inactive
+        )
+
+        return rows[0] if rows else None
 
     def find_events(self, filter: Filter | None = None, projection: Projection | None = None, sort: Sort | None = None, *, limit: int | None = None, skip: int = 0) -> list[dict]:
-        pass
+        self._validate_query(filter, projection, sort)
+        self._validate_pagination(limit, skip)
+
+        rows = self._storage._find_events(
+        filter,
+        projection,
+        sort,
+        limit,
+        skip
+        )
 
     def find_event(self, filter: Filter | None = None, projection: Projection | None = None, sort: Sort | None = None) -> dict | None:
-        pass
+        rows = self.find_events(
+        filter,
+        projection,
+        sort,
+        limit=1
+        )
+
+        return rows[0] if rows else None
 
     def count_products(self, filter: Filter | None = None, *, include_inactive: bool = False) -> int:
-        pass
+        self._validate_query(filter, None, None)
+
+        return self._storage._count_products(
+        filter,
+        include_inactive
+        )
 
     def count_events(self, filter: Filter | None = None) -> int:
-        pass
+        self._validate_query(filter, None, None)
+
+        return self._storage._count_events(filter)
 
     def _validate_query(self, filter: Filter | None, projection: Projection | None, sort: Sort | None) -> None:
+        if filter is not None and not isinstance(filter, Filter):
+            raise InvalidFilterError("Filtro inválido")
+
+        if projection is not None and not isinstance(
+        projection, Projection):
+            raise InvalidProjectionError("Proyección inválida")
+
+        if sort is not None and not isinstance(sort, Sort):
+            raise InvalidSortError("Ordenamiento inválido")
+
+    def _validate_pagination(self, limit: int | None, skip: int) -> None:
+        if limit is not None:
+            if type(limit) is not int or limit < 0:
+                raise ValueError("Limit inválido")
+
+        if type(skip) is not int or skip < 0:
+            raise ValueError("Skip inválido")
+
+# -------------------------------------------------------------------------
+# Métodos reservados para fases posteriores
+# -------------------------------------------------------------------------
+
+    def update_one(self, filter: Filter, changes: dict) -> int:
+        pass
+
+    def update_many(self, filter: Filter, changes: dict) -> int:
+        pass
+
+    def stock_at(self, id: str, timestamp: str) -> int:
+        pass
+
+    def adjust_stock(self, id: str, actual_quantity: int) -> InventoryEvent | None:
+        pass
+
+    def set_minimum_stock(self, id: str, quantity: int) -> Product:
+        pass
+
+    def low_stock(self) -> list[dict]:
         pass
 
     def _validate_update(self, changes: dict) -> None:
-        pass
-
-    def _validate_pagination(self, limit: int | None, skip: int) -> None:
         pass
 
     def _validate_stock_adjustment(self, actual_quantity: int) -> None:
@@ -489,34 +565,8 @@ class Inventory:
     def _update_internal(self, id: str, changes: dict) -> int:
         pass
 
-"""
-    def _add_internal(self, id: str, name: str, category: str | None = None, description: str | None = None, attributes: dict | None = None) -> Product:
+    def _adjust_stock_internal(
+        self, id: str, actual_quantity: int
+    ) -> InventoryEvent | None:
         pass
 
-    def _receive_internal(self, id: str, quantity: int, attributes: dict | None = None) -> InventoryEvent:
-        pass
-
-    def _remove_internal(self, id: str, quantity: int, attributes: dict | None = None) -> InventoryEvent:
-        pass
-
-    def _delete_internal(self, id: str) -> InventoryEvent:
-        pass
-
-    def _adjust_stock_internal(self, id: str, actual_quantity: int) -> InventoryEvent | None:
-        pass
-
-    def _execute_transaction(self, operation, *args, **kwargs):
-        pass
-
-    def _execute_batch(self, operation, items: list) -> list:
-        pass
-
-    def _rows_to_products(self, rows: list) -> list[Product]:
-        pass
-
-    def _rows_to_events(self, rows: list) -> list[InventoryEvent]:
-        pass
-
-    def _rows_to_dicts(self, rows: list) -> list[dict]:
-        pass
-"""
