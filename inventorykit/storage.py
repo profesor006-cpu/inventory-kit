@@ -4,6 +4,9 @@ import json
 from typing import Any
 
 class SQLiteStorage:
+
+    """Gestor de persistencia en SQLite para productos y eventos de inventario."""
+
     def __init__(self, path= ":memory:"):
         self.conn = sqlite3.connect(path, isolation_level=None)
         self.conn.execute("PRAGMA foreign_keys = ON")
@@ -22,10 +25,17 @@ class SQLiteStorage:
                     """CREATE TABLE IF NOT EXISTS events (
                     id INTEGER PRIMARY KEY,
                     product_id TEXT NOT NULL REFERENCES products(id),
-                    type TEXT NOT NULL CHECK (type IN ('PRODUCT_CREATED','PRODUCT_DELETED','STOCK_RECEIVED','STOCK_REMOVED')),
+                    type TEXT NOT NULL CHECK (
+                    type IN (
+                    'PRODUCT_CREATED',
+                    'PRODUCT_DELETED',
+                    'STOCK_RECEIVED',
+                    'STOCK_REMOVED'
+                    )),
                     quantity INTEGER NOT NULL,
                     timestamp TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    CHECK( type IN  ('PRODUCT_CREATED','PRODUCT_DELETED') AND quantity = 0
+                    CHECK( 
+                    type IN  ('PRODUCT_CREATED','PRODUCT_DELETED') AND quantity = 0
                     OR
                     (type IN ('STOCK_RECEIVED', 'STOCK_REMOVED') AND quantity > 0)))""")
         self.conn.execute(
@@ -60,9 +70,10 @@ class SQLiteStorage:
         return cursor.lastrowid #El id que la base le dio a la fila insertada
 
     def _get_event(self, event_id: int) -> tuple[int, str, str, int, str] | None:
-        cursor = self.conn.execute("""SELECT id, product_id, type, quantity, timestamp
-                                    FROM events
-                                    WHERE id = ?""", (event_id,))
+        cursor = self.conn.execute(
+            """SELECT id, product_id, type, quantity, timestamp
+                FROM events
+                WHERE id = ?""", (event_id,))
         return cursor.fetchone()
 
     def _begin_write(self) -> None:
@@ -75,23 +86,25 @@ class SQLiteStorage:
         self.conn.rollback()
 
     def _calculate_stock(self, product_id: str) -> int:
-        cursor = self.conn.execute ("""SELECT COALESCE(SUM(CASE type
-                                WHEN 'STOCK_RECEIVED' THEN quantity
-                                WHEN 'STOCK_REMOVED' THEN -quantity
-                                ELSE 0
-                                END), 0)
-                                FROM events
-                                WHERE product_id = ?""", (product_id,))
+        cursor = self.conn.execute(
+            """SELECT COALESCE(SUM(CASE type
+                    WHEN 'STOCK_RECEIVED' THEN quantity
+                    WHEN 'STOCK_REMOVED' THEN -quantity
+                    WHEN 'STOCK_ADJUSTED_OUT' THEN -quantity
+                    ELSE 0
+                    END), 0)
+                FROM events
+                WHERE product_id = ?""", (product_id,))
         resultado = cursor.fetchone()
-        return resultado[0]
+        return resultado[0] if resultado else 0
 
     def _get_product(self, product_id: str) -> tuple[str, str, str | None, str | None, str | None] | None:
         cursor = self.conn.execute("""SELECT id, name, category, description, attributes
                                     FROM products
                                     WHERE id = ?
                                     AND active = 1;""", (product_id,))
-        resultado = cursor.fetchone()
-        return resultado
+        return cursor.fetchone()
+
 
     def _list_products(self) -> list[tuple[str, str, str | None, str | None, str | None]]:
         cursor = self.conn.execute("""SELECT id, name, category, description, attributes
