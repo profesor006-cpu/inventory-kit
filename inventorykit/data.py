@@ -1,20 +1,25 @@
+
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import pandas as pd
+
 from .inventory import Inventory
 from .query import Filter, Projection
-
-if TYPE_CHECKING:
-    import pandas as pd
 
 
 class InventoryData:
     def __init__(self) -> None:
-        pass
+        self._inventory = None
 
     @classmethod
     def from_inventory(cls, inventory: Inventory) -> InventoryData:
-        pass
+        if not isinstance(inventory, Inventory):
+            raise TypeError("Se esperaba una instancia de Inventory")
+
+        instance = cls()
+        instance._inventory = inventory
+
+        return instance
 
     @classmethod
     def from_csv(cls, path: str, mapping: dict, kind: str) -> InventoryData:
@@ -29,13 +34,37 @@ class InventoryData:
         pass
 
     def get_products(self, filter: Filter | None = None, projection: Projection | None = None) -> pd.DataFrame:
-        pass
+        products = self._query_inventory_products(filter, projection)
+        return self._products_to_dataframe(products)
 
     def get_events(self, filter: Filter | None = None, projection: Projection | None = None) -> pd.DataFrame:
-        pass
+        events = self._query_inventory_events(filter, projection)
+        return self._events_to_dataframe(events)
 
     def get_stock_at(self, timestamp: str, filter: Filter | None = None) -> pd.DataFrame:
-        pass
+        if self._inventory is None:
+            raise RuntimeError("No hay una instancia de Inventory conectada")
+
+        result = self._inventory.stock_at(timestamp)
+
+        if result is None:
+            raise RuntimeError("No se pudo obtener el stock histórico")
+
+        if isinstance(result, pd.DataFrame):
+            dataframe = result.copy()
+        elif isinstance(result, list):
+            dataframe = pd.DataFrame.from_records(result)
+        elif isinstance(result, dict):
+            dataframe = pd.DataFrame.from_records([result])
+        else:
+            raise TypeError("El resultado del stock histórico no tiene un formato válido")
+
+        if filter is not None:
+            raise NotImplementedError(
+                "El filtro de stock histórico requiere la integración con T09"
+            )
+
+        return dataframe
 
     def clean(self) -> None:
         pass
@@ -56,16 +85,50 @@ class InventoryData:
         pass
 
     def _query_inventory_products(self, filter: Filter | None, projection: Projection | None) -> list[dict]:
-        pass
+        if self._inventory is None:
+            raise RuntimeError("No hay una instancia de Inventory conectada")
+
+        products = self._inventory.find(
+            filter=filter,
+            projection=projection
+        )
+
+        if products is None:
+            raise RuntimeError("No se pudieron obtener los productos")
+
+        return products
 
     def _query_inventory_events(self, filter: Filter | None, projection: Projection | None) -> list[dict]:
-        pass
+        if self._inventory is None:
+            raise RuntimeError("No hay una instancia de Inventory conectada")
+
+        events = self._inventory.find_events(
+            filter=filter,
+            projection=projection
+        )
+
+        if events is None:
+            raise RuntimeError("No se pudieron obtener los eventos")
+
+        return events
 
     def _products_to_dataframe(self, products: list) -> pd.DataFrame:
-        pass
+        if not isinstance(products, list):
+            raise TypeError("Los productos deben estar en una lista")
+
+        if not products:
+            return pd.DataFrame()
+
+        return pd.DataFrame.from_records(products)
 
     def _events_to_dataframe(self, events: list) -> pd.DataFrame:
-        pass
+        if not isinstance(events, list):
+            raise TypeError("Los eventos deben estar en una lista")
+
+        if not events:
+            return pd.DataFrame()
+
+        return pd.DataFrame.from_records(events)
 
     def _rename_columns(self, df: pd.DataFrame, mapping: dict) -> pd.DataFrame:
         pass
@@ -96,4 +159,3 @@ class InventoryData:
 
     def _project_dataframe(self, df: pd.DataFrame, projection: Projection | None) -> pd.DataFrame:
         pass
-
