@@ -445,14 +445,51 @@ class Inventory:
     def stock_at(self, id: str, timestamp: str) -> int:
         pass
 
+   
     def adjust_stock(self, id: str, actual_quantity: int) -> InventoryEvent | None:
-        pass
+        id = self._validate_text(id, "id")
+        self._validate_stock_adjustment(actual_quantity)
+        return self._adjust_stock_internal(id, actual_quantity)
 
     def set_minimum_stock(self, id: str, quantity: int) -> Product:
-        pass
+        id = self._validate_text(id, "id")
+
+        if type(quantity) is not int or quantity < 0:
+            raise ValueError("El stock mínimo debe ser un entero mayor o igual a cero.")
+
+        product = self.get_one(id)
+        attributes = dict(product.attributes)
+        attributes["minimum_stock"] = quantity
+
+        self._storage.conn.execute(
+            "UPDATE products SET attributes = ? WHERE id = ? AND active = 1",
+            (json.dumps(attributes), id)
+        )
+
+        return self.get_one(id)
 
     def low_stock(self) -> list[dict]:
-        pass
+        products = self._storage._list_products()
+        result = []
+
+        for row in products:
+            product = self._row_to_product(row)
+
+            if "minimum_stock" not in product.attributes:
+                continue
+
+            minimum = product.attributes["minimum_stock"]
+            current = self._storage._calculate_stock(product.id)
+
+            if current <= minimum:
+                result.append({
+                    "product": product,
+                    "stock": current,
+                    "minimum_stock": minimum
+                })
+
+        return result
+
 
     def find(self, filter: Filter | None = None, projection: Projection | None = None, sort: Sort | None = None, *, limit: int | None = None, skip: int = 0, include_inactive: bool = False) -> list[dict]:
         self._validate_query(filter, projection, sort)
@@ -548,25 +585,101 @@ class Inventory:
         pass
 
     def adjust_stock(self, id: str, actual_quantity: int) -> InventoryEvent | None:
-        pass
+        id = self._validate_text(id, "id")
+        self._validate_stock_adjustment(actual_quantity)
+        return self._adjust_stock_internal(id, actual_quantity)
 
     def set_minimum_stock(self, id: str, quantity: int) -> Product:
-        pass
+        id = self._validate_text(id, "id")
+
+        if type(quantity) is not int or quantity < 0:
+            raise ValueError("El stock mínimo debe ser un entero mayor o igual a cero.")
+
+        product = self.get_one(id)
+        attributes = dict(product.attributes)
+        attributes["minimum_stock"] = quantity
+
+        self._storage.conn.execute(
+            "UPDATE products SET attributes = ? WHERE id = ? AND active = 1",
+            (json.dumps(attributes), id)
+        )
+
+        return self.get_one(id)
 
     def low_stock(self) -> list[dict]:
-        pass
+        products = self._storage._list_products()
+        result = []
+
+        for row in products:
+            product = self._row_to_product(row)
+
+            if "minimum_stock" not in product.attributes:
+                continue
+
+            minimum = product.attributes["minimum_stock"]
+            current = self._storage._calculate_stock(product.id)
+
+            if current <= minimum:
+                result.append({
+                    "product": product,
+                    "stock": current,
+                    "minimum_stock": minimum
+                })
+
+        return result
 
     def _validate_update(self, changes: dict) -> None:
         pass
 
-    def _validate_stock_adjustment(self, actual_quantity: int) -> None:
+    def _validate_pagination(self, limit: int | None, skip: int) -> None:
         pass
+   
 
+    def _validate_stock_adjustment(self, actual_quantity: int) -> None:
+        if type(actual_quantity) is not int or actual_quantity < 0:
+            raise ValueError(
+                "La cantidad física debe ser un entero mayor o igual a cero."
+            )
+
+    def _adjust_stock_internal(self, id: str, actual_quantity: int) -> InventoryEvent | None:
+        self._storage._begin_write()
+
+        try:
+            self._require_product(id)
+            current = self._storage._calculate_stock(id)
+
+            if actual_quantity == current:
+                self._storage._commit()
+                return None
+
+            if actual_quantity > current:
+                event_type = EventType.STOCK_ADJUSTED_IN
+                difference = actual_quantity - current
+            else:
+                event_type = EventType.STOCK_ADJUSTED_OUT
+                difference = current - actual_quantity
+
+            event_id = self._storage._insert_event(
+                id, event_type, difference
+            )
+
+            self._storage._commit()
+
+        except BaseException:
+            self._storage._rollback()
+            raise
+
+        return self._row_to_event(self._storage._get_event(event_id))
+
+   
+	
     def _update_internal(self, id: str, changes: dict) -> int:
         pass
 
-    def _adjust_stock_internal(
-        self, id: str, actual_quantity: int
-    ) -> InventoryEvent | None:
+    def _remove_internal(self, id: str, quantity: int, attributes: dict | None = None) -> InventoryEvent:
         pass
 
+    def _delete_internal(self, id: str) -> InventoryEvent:
+        pass
+
+ 
