@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import pandas as pd
+import json
 
 from .inventory import Inventory
 from .query import Filter, Projection
@@ -148,7 +149,30 @@ class InventoryData:
         if not events:
             return pd.DataFrame()
 
-        return pd.DataFrame.from_records(events)
+        df = pd.DataFrame.from_records(events)
+
+        #Statics necesita reason, unit_price y unit_cost como columnas.
+        #En inventory son atributos del evento
+        for name in ("reason", "unit_price", "unit_cost"):
+            if name in df.columns:
+                continue
+            values = []
+            for record in events:
+                #Atributos del evento (si es que tiene / se pueden leer)
+                attributes = self._parse_attributes(record.get("attributes"))
+                #Si el evento no tiene el atributo que preciso, queda como None (dato desconocido)
+                values.append(attributes.get(name))
+            df[name] = values
+
+        #Ya que precios y costos son numeros, si no tengo alguno lo dejo en NaN
+        for name in ("unit_price", "unit_cost"):
+            df[name] = pd.to_numeric(df[name], errors="coerce")
+
+        #El formato comun pide la fecha como datetime (en el sqlite es un texto)
+        if "timestamp" in df.columns:
+            df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True)
+
+        return df
 
     def _rename_columns(
         self,
@@ -213,3 +237,20 @@ class InventoryData:
         projection: Projection | None
     ) -> pd.DataFrame:
         pass
+
+    #Devuelve los atributos de un evento como diccionario (por si llegan como json)
+    def _parse_attributes(self, value) -> dict:
+        #Si ya es un diccionario dejo quieto
+        if isinstance(value, dict):
+            return value
+        #Es texto: Lo intento leer como json
+        if isinstance(value, str):
+            try:
+                parsed = json.loads(value)
+            except ValueError:
+                #Texto no json -> vacio
+                return {}
+            if isinstance(parsed, dict):
+                return parsed
+        #Vacio / None / otra cosa -> sin atributos
+        return {}
