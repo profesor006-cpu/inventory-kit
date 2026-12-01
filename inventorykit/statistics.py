@@ -25,6 +25,8 @@ _STOCK_EFFECT_SIGN = {
     EventType.STOCK_ADJUSTED_IN: 1,
     EventType.STOCK_ADJUSTED_OUT: -1,
 }
+_INITIAL_STOCK_TYPE = "INITIAL_STOCK"
+_LOW_DEMAND_DAILY_THRESHOLD = 0.0
 
 class InventoryStatistics:
     def __init__(self, data: InventoryData) -> None:
@@ -79,11 +81,55 @@ class InventoryStatistics:
         result = self._merge_product_information(result)
         return result[["product_id", "name", "category", "units_sold", "sales_count"]].reset_index(drop=True)
 
+    #Rotacion de cada producto (O sea, unidades vendidas dividido el stock medio diario del periodo)
     def stock_turnover(self, start: str, end: str) -> pd.DataFrame:
-        pass
+        #Ventas del periodo
+        sales = self._get_sales(start, end)
+        by_product = self._group_by_product(sales)
+        #Evolucion del stock en el periodo
+        evolution = self.stock_evolution(start, end)
+        #Stock al cierre de cada dia del periodo, para cada producto
+        daily_stock = self._build_daily_stock(evolution, start, end)
+        average = self._calculate_average_stock(daily_stock)
+        result = average.merge(by_product[["product_id", "units_sold"]], on="product_id", how="left")
+        #Un producto sin ventas vendio 0 unidades
+        result["units_sold"] = result["units_sold"].fillna(0).astype("int64")
+        #Dividimos solo si el stock medio es >0
+        #Si no, queda vacio (NaN)
+        valid_average = result["average_stock"].where(result["average_stock"] > 0)
+        #Rotación = unidades vendidas / stock medio diario
+        result["turnover"] = result["units_sold"] / valid_average
+        #Orden fijo por id
+        result = result.sort_values("product_id")
+        result = self._merge_product_information(result)
+        return result[["product_id", "name", "category", "units_sold", "average_stock", "turnover"]].reset_index(drop=True)
 
+    #Productos con stock >0 y sin (o con poca) demanda en los ultimos "days" dias
     def dead_stock(self, days: int) -> pd.DataFrame:
-        pass
+        if type(days) is not int:
+            raise TypeError("Los días no son de tipo int")
+        if days <= 0:
+            raise ValueError("Los días son iguales o menores a 0")
+        #El periodo va desde hace "days" dias hasta este instante
+        end_ts = pd.Timestamp.now(tz="UTC")
+        start_ts = end_ts - pd.Timedelta(days=days)
+        #Las funciones de ventas reciben el periodo como texto
+        start = start_ts.isoformat()
+        end = end_ts.isoformat()
+        sales = self._get_sales(start, end)
+        demand = self._calculate_daily_demand(sales, start, end)
+        current = self._get_current_stock()
+        #Unimos el stock con la demanda -> los productos que no aparecen en las ventas no tuvieron demanda.
+        result = current.merge(demand[["product_id", "daily_demand"]], on="product_id", how="left")
+        result["daily_demand"] = result["daily_demand"].fillna(0.0)
+        #Stock muerto = hay stock (mayor que 0) y la demanda diaria no supera el umbral (por defecto 0).
+        is_dead = (result["stock"] > 0) & (result["daily_demand"] <= _LOW_DEMAND_DAILY_THRESHOLD)
+        dead = result[is_dead]
+        #Primero los que más stock tienen parado
+        #Nota: Si empatan por id
+        dead = dead.sort_values(["stock", "product_id"], ascending=[False, True])
+        dead = self._merge_product_information(dead)
+        return dead[["product_id", "name", "category", "stock", "daily_demand"]].reset_index(drop=True)
 
     #Ventas agrupadas por dia, semana o mes
     #Incluye los periodos sin ventas
@@ -149,8 +195,46 @@ class InventoryStatistics:
         #Armamos el DataFrame
         return pd.DataFrame(rows, columns=["type", "movement_count", "units", "stock_effect"])
 
+    #Stock al inicio del periodo y evolucion cronologica del stock de cada producto
     def stock_evolution(self, start: str, end: str) -> pd.DataFrame:
-        pass
+        movements = self._get_movements(start, end)
+        #Saldo de cada producto justo antes del inicio del período.
+        initial = self._get_initial_stock(start)
+        start_ts, end_ts = self._period_bounds(start, end)
+        #Serie con el saldo inicial, indexada por producto
+        initial_by_product = initial.set_index("product_id")["stock"]
+        #Copiamos los movimientos y dejamos el id de producto como texto.
+        changes = movements.copy()
+        changes["product_id"] = changes["product_id"].astype("string")
+        #Cambio de stock con signo: positivo si suma unidades, negativo si resta.
+        signs = changes["type"].map(_STOCK_EFFECT_SIGN)
+        changes["stock_change"] = (signs * changes["quantity"]).astype("int64")
+        changes["initial_stock"] = changes["product_id"].map(initial_by_product).fillna(0)
+        #Saldo despues de cada movimiento
+        changes["stock"] = (changes.groupby("product_id")["stock_change"].cumsum() + changes["initial_stock"]).astype("int64")
+        id_parts = [initial["product_id"], changes["product_id"]]
+        products = self._data.get_products()
+        if "id" in products.columns:
+            id_parts.append(products["id"].astype("string"))
+        all_ids = pd.concat(id_parts, ignore_index=True).drop_duplicates().sort_values().reset_index(drop=True)
+        #Una fila de saldo inicial por producto
+        opening = pd.DataFrame({"product_id": all_ids})
+        opening["stock"] = opening["product_id"].map(initial_by_product).fillna(0).astype("int64")
+        opening["timestamp"] = start_ts
+        opening["type"] = _INITIAL_STOCK_TYPE
+        opening["stock_change"] = 0
+        #Marca para que, a igual fecha, el saldo inicial vaya antes que los movimientos
+        opening["_order"] = 0
+        changes["_order"] = 1
+        #Columnas que se conservan de cada parte
+        columns = ["product_id", "timestamp", "type", "stock_change", "stock", "_order"]
+        #Juntamos saldos iniciales y movimientos
+        evolution = pd.concat([opening[columns], changes[columns]], ignore_index=True)
+        #Orden cronologico
+        evolution = evolution.sort_values(["timestamp", "_order"], kind="stable").reset_index(drop=True)
+        evolution = evolution.drop(columns="_order")
+        evolution = self._merge_product_information(evolution)
+        return evolution[["product_id", "name", "category", "timestamp", "type", "stock_change", "stock"]]
 
     def inventory_value(self) -> pd.DataFrame:
         pass
@@ -171,6 +255,7 @@ class InventoryStatistics:
     def _validate_period(self, start: str, end: str) -> None:
         #Nota: Para la tarea 10 se precisa: Que lance ValueError si start/end no son fechas válidas o si start es posterior a end.
         #Nota: Para la tarea 10 se precsa: El día de "end" se toma completo cuando viene sin hora (ej. "2026-01-31").
+        #Nota: (para t11) que acepte strings ISO con hora y zona horaria
         pass
 
     #Ventas del periodo: Salidas de stock cuyo motivo es sale
@@ -180,6 +265,9 @@ class InventoryStatistics:
         #Limites del peroodo en UTC (el final es exclusivo).
         start_ts, end_ts = self._period_bounds(start, end)
         events = self._data.get_events(Filter({"type": EventType.STOCK_REMOVED}))
+        #Si no hay ninguna salida de stock, no hay ventas: tabla vacía con las columnas correctas.
+        if events.empty:
+            return self._empty_events()
         self._require_columns(events, ["id", "product_id", "timestamp", "type", "quantity", "reason"])
         #Si hay salidas pero ninguna tiene motivo, no hay forma de distinguir ventas de perdidas
         if len(events) > 0 and events["reason"].isna().all():
@@ -206,6 +294,9 @@ class InventoryStatistics:
         self._validate_period(start, end)
         start_ts, end_ts = self._period_bounds(start, end)
         events = self._data.get_events(Filter({"type": {"$in": list(_MOVEMENT_TYPES)}}))
+        #Si no hay ningún movimiento, tabla vacía con las columnas correctas.
+        if events.empty:
+            return self._empty_events()
         self._require_columns(events, ["id", "product_id", "timestamp", "type", "quantity"])
         #Fecha a datetime utc
         timestamps = pd.to_datetime(events["timestamp"], utc=True)
@@ -221,11 +312,59 @@ class InventoryStatistics:
         #Si coinciden: id
         return movements.sort_values(["timestamp", "id"]).reset_index(drop=True)
 
+    #Stock actual de cada producto
     def _get_current_stock(self) -> pd.DataFrame:
-        pass
+        products = self._data.get_products()
+        #Si no hay producto no hay stock que informar: tabla vacia
+        if products.empty:
+            return pd.DataFrame({
+                "product_id": pd.Series(dtype="string"),
+                "stock": pd.Series(dtype="int64"),
+            })
+        #No hay columna de stock -> no se que hay en existencia
+        self._require_columns(products, ["id", "stock"])
+        #Si hay productos pero no se el stock de ninguno no puedo calcular nada
+        if len(products) > 0 and products["stock"].isna().all():
+            raise InsufficientDataError("No se puede conocer el stock actual: la fuente no informa existencias.")
+        #tabla con id ystock
+        current = pd.DataFrame({
+            "product_id": products["id"].astype("string"),
+            "stock": products["stock"],
+        })
+        #Un registro x producto. Stock desconocido queda vacio
+        current = current.drop_duplicates(subset="product_id")
+        return current.reset_index(drop=True)
 
+    #Stock de cada producto "justo antes de start"
+    #O sea, la suma de todos los movimientos anteriores
+    #PD: Prods sin movs ant no aparecen (stock inicial 0)
     def _get_initial_stock(self, start: str) -> pd.DataFrame:
-        pass
+        start_ts = pd.to_datetime(start, utc=True)
+        events = self._data.get_events(Filter({"type": {"$in": list(_MOVEMENT_TYPES)}}))
+        #No hay movimiento -> No hay saldo anterior -> Tabla vacia
+        if events.empty:
+            return pd.DataFrame({
+                "product_id": pd.Series(dtype="string"),
+                "stock": pd.Series(dtype="int64"),
+            })
+        self._require_columns(events, ["id", "product_id", "timestamp", "type", "quantity"])
+        timestamps = pd.to_datetime(events["timestamp"], utc=True)
+        #Movimientos de stock antes de start
+        before_mask = ((timestamps < start_ts) & events["type"].isin(list(_MOVEMENT_TYPES))).astype(bool)
+        before = events[before_mask].copy()
+        #No hay movimientos anteriores -> Tabla vacia
+        if before.empty:
+            return pd.DataFrame({
+                "product_id": pd.Series(dtype="string"),
+                "stock": pd.Series(dtype="int64"),
+            })
+        signs = before["type"].map(_STOCK_EFFECT_SIGN)
+        before["signed_quantity"] = signs * before["quantity"]
+        before["product_id"] = before["product_id"].astype("string")
+        #Stock por producto = Suma de sus cantidades con signo
+        initial = before.groupby("product_id", as_index=False).agg(stock=("signed_quantity", "sum"))
+        initial["stock"] = initial["stock"].astype("int64")
+        return initial
 
     #Suma las ventas de cada producto    
     def _group_by_product(self, df: pd.DataFrame) -> pd.DataFrame:
@@ -303,11 +442,31 @@ class InventoryStatistics:
                 merged[column] = None
         return merged
 
+    #Demanda diaria de cada producto: unidades vendidas / dias del periodo
     def _calculate_daily_demand(self, sales: pd.DataFrame, start: str, end: str) -> pd.DataFrame:
-        pass
+        start_ts, end_ts = self._period_bounds(start, end)
+        #Duracion del período en días (puede tener decimales si start/end traen hora)
+        period_days = (end_ts - start_ts) / pd.Timedelta(days=1)
+        #Como me van a dar dias negativos no sean malo
+        if period_days <= 0:
+            raise ValueError("El período no tiene duración: start tiene que ser anterior a end")
+        demand = self._group_by_product(sales)
+        demand["days"] = period_days
+        demand["daily_demand"] = demand["units_sold"] / period_days
+        return demand[["product_id", "units_sold", "days", "daily_demand"]]
 
+    #Stock medio de cada producto
     def _calculate_average_stock(self, stock: pd.DataFrame) -> pd.DataFrame:
-        pass
+        self._require_columns(stock, ["product_id", "stock"])
+        #Sin datos -> Tabla vacia con la estructura adecuada
+        if stock.empty:
+            return pd.DataFrame({
+                "product_id": pd.Series(dtype="string"),
+                "average_stock": pd.Series(dtype="float64"),
+            })
+        #Promedio del stock de cada producto sobre todos los dias del periodo
+        average = stock.groupby("product_id", as_index=False).agg(average_stock=("stock", "mean"))
+        return average
 
     def _calculate_revenue(self, sales: pd.DataFrame) -> pd.DataFrame:
         pass
@@ -359,3 +518,44 @@ class InventoryStatistics:
             #incluimos hasta el instante exacto
             end_ts = end_ts + pd.Timedelta(microseconds=1)
         return start_ts, end_ts
+
+    #Arma el stock al cierre de cada dia del periodo para cada producto, a partir de stock_evolution
+    #Retorna: Columnas product_id, day, stock
+    def _build_daily_stock(self, evolution: pd.DataFrame, start: str, end: str) -> pd.DataFrame:
+        start_ts, end_ts = self._period_bounds(start, end)
+        last_moment = end_ts - pd.Timedelta(microseconds=1)
+        days = pd.date_range(start=start_ts.floor("D"), end=last_moment.floor("D"), freq="D")
+        #Sin evolucion -> Tabla vacia
+        if evolution.empty:
+            return pd.DataFrame({
+                "product_id": pd.Series(dtype="string"),
+                "day": pd.Series(dtype="datetime64[ns, UTC]"),
+                "stock": pd.Series(dtype="int64"),
+            })
+        work = evolution[["product_id", "timestamp", "stock"]].copy()
+        work["day"] = work["timestamp"].dt.floor("D")
+        #Stock de cierre de cada dia (el ultimo que tenga, porq las filas ya estan en orden cronologico)
+        closing = work.groupby(["product_id", "day"])["stock"].last()
+        table = closing.unstack("day")
+        #Todos los dias del periodos, si no hubo movimientos quedan vacios
+        table = table.reindex(columns=days)
+        #Si un dia no hubo movimientos queda con el mismo stock que el dia anterior
+        table = table.ffill(axis=1)
+        table.columns.name = "day"
+        #Una fila por producto y dia
+        daily = table.reset_index().melt(id_vars="product_id", var_name="day", value_name="stock")
+        daily = daily.dropna(subset=["stock"])
+        daily["stock"] = daily["stock"].astype("int64")
+        daily["product_id"] = daily["product_id"].astype("string")
+        return daily.reset_index(drop=True)
+
+    #Tabla de eventos vacia, con las columnas y tipos del formato comun.
+    def _empty_events(self) -> pd.DataFrame:
+        return pd.DataFrame({
+            "id": pd.Series(dtype="int64"),
+            "product_id": pd.Series(dtype="string"),
+            "timestamp": pd.Series(dtype="datetime64[ns, UTC]"),
+            "type": pd.Series(dtype="string"),
+            "quantity": pd.Series(dtype="int64"),
+            "reason": pd.Series(dtype="string"),
+        })
