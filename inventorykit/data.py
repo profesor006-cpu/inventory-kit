@@ -26,45 +26,49 @@ class InventoryData:
         pass
 
     @classmethod
-    def from_api(cls, url: str, mapping: dict, kind: str, *, records_path: str | None = None) -> InventoryData:
+    def from_api(
+        cls,
+        url: str,
+        mapping: dict,
+        kind: str,
+        *,
+        records_path: str | None = None
+    ) -> InventoryData:
         pass
 
     @classmethod
-    def from_dataframe(cls, df: pd.DataFrame, mapping: dict, kind: str) -> InventoryData:
+    def from_dataframe(
+        cls,
+        df: pd.DataFrame,
+        mapping: dict,
+        kind: str
+    ) -> InventoryData:
         pass
 
-    def get_products(self, filter: Filter | None = None, projection: Projection | None = None) -> pd.DataFrame:
+    def get_products(
+        self,
+        filter: Filter | None = None,
+        projection: Projection | None = None
+    ) -> pd.DataFrame:
         products = self._query_inventory_products(filter, projection)
         return self._products_to_dataframe(products)
 
-    def get_events(self, filter: Filter | None = None, projection: Projection | None = None) -> pd.DataFrame:
+    def get_events(
+        self,
+        filter: Filter | None = None,
+        projection: Projection | None = None
+    ) -> pd.DataFrame:
         events = self._query_inventory_events(filter, projection)
         return self._events_to_dataframe(events)
 
-    def get_stock_at(self, timestamp: str, filter: Filter | None = None) -> pd.DataFrame:
-        if self._inventory is None:
-            raise RuntimeError("No hay una instancia de Inventory conectada")
-
-        result = self._inventory.stock_at(timestamp)
-
-        if result is None:
-            raise RuntimeError("No se pudo obtener el stock histórico")
-
-        if isinstance(result, pd.DataFrame):
-            dataframe = result.copy()
-        elif isinstance(result, list):
-            dataframe = pd.DataFrame.from_records(result)
-        elif isinstance(result, dict):
-            dataframe = pd.DataFrame.from_records([result])
-        else:
-            raise TypeError("El resultado del stock histórico no tiene un formato válido")
-
-        if filter is not None:
-            raise NotImplementedError(
-                "El filtro de stock histórico requiere la integración con T09"
-            )
-
-        return dataframe
+    def get_stock_at(
+        self,
+        timestamp: str,
+        filter: Filter | None = None
+    ) -> pd.DataFrame:
+        # Pendiente de aclarar la integración con Inventory.stock_at,
+        # que necesita id y timestamp.
+        pass
 
     def clean(self) -> None:
         pass
@@ -81,12 +85,22 @@ class InventoryData:
     def _fetch_api(self, url: str) -> dict | list:
         pass
 
-    def _extract_json_records(self, data: dict | list, records_path: str | None = None) -> list[dict]:
+    def _extract_json_records(
+        self,
+        data: dict | list,
+        records_path: str | None = None
+    ) -> list[dict]:
         pass
 
-    def _query_inventory_products(self, filter: Filter | None, projection: Projection | None) -> list[dict]:
+    def _query_inventory_products(
+        self,
+        filter: Filter | None,
+        projection: Projection | None
+    ) -> list[dict]:
         if self._inventory is None:
-            raise RuntimeError("No hay una instancia de Inventory conectada")
+            raise RuntimeError(
+                "No hay una instancia de Inventory conectada"
+            )
 
         products = self._inventory.find(
             filter=filter,
@@ -98,9 +112,15 @@ class InventoryData:
 
         return products
 
-    def _query_inventory_events(self, filter: Filter | None, projection: Projection | None) -> list[dict]:
+    def _query_inventory_events(
+        self,
+        filter: Filter | None,
+        projection: Projection | None
+    ) -> list[dict]:
         if self._inventory is None:
-            raise RuntimeError("No hay una instancia de Inventory conectada")
+            raise RuntimeError(
+                "No hay una instancia de Inventory conectada"
+            )
 
         events = self._inventory.find_events(
             filter=filter,
@@ -130,10 +150,18 @@ class InventoryData:
 
         return pd.DataFrame.from_records(events)
 
-    def _rename_columns(self, df: pd.DataFrame, mapping: dict) -> pd.DataFrame:
+    def _rename_columns(
+        self,
+        df: pd.DataFrame,
+        mapping: dict
+    ) -> pd.DataFrame:
         pass
 
-    def _normalize_types(self, df: pd.DataFrame, kind: str) -> pd.DataFrame:
+    def _normalize_types(
+        self,
+        df: pd.DataFrame,
+        kind: str
+    ) -> pd.DataFrame:
         pass
 
     def _normalize_dates(self, df: pd.DataFrame) -> pd.DataFrame:
@@ -142,20 +170,44 @@ class InventoryData:
     def _normalize_event_types(self, df: pd.DataFrame) -> pd.DataFrame:
         pass
 
-    def _handle_missing_values(self, df: pd.DataFrame, kind: str) -> pd.DataFrame:
+    def _handle_missing_values(
+        self,
+        df: pd.DataFrame,
+        kind: str
+    ) -> pd.DataFrame:
         pass
 
-    def _handle_duplicates(self, df: pd.DataFrame, kind: str) -> pd.DataFrame:
+    def _handle_duplicates(
+        self,
+        df: pd.DataFrame,
+        kind: str
+    ) -> pd.DataFrame:
         pass
 
-    def _validate_schema(self, df: pd.DataFrame, kind: str) -> None:
+    def _validate_schema(
+        self,
+        df: pd.DataFrame,
+        kind: str
+    ) -> None:
         pass
 
-    def _validate_references(self, products: pd.DataFrame, events: pd.DataFrame) -> None:
+    def _validate_references(
+        self,
+        products: pd.DataFrame,
+        events: pd.DataFrame
+    ) -> None:
         pass
 
-    def _filter_dataframe(self, df: pd.DataFrame, filter: Filter | None) -> pd.DataFrame:
+    def _filter_dataframe(
+        self,
+        df: pd.DataFrame,
+        filter: Filter | None
+    ) -> pd.DataFrame:
         pass
 
-    def _project_dataframe(self, df: pd.DataFrame, projection: Projection | None) -> pd.DataFrame:
+    def _project_dataframe(
+        self,
+        df: pd.DataFrame,
+        projection: Projection | None
+    ) -> pd.DataFrame:
         pass
