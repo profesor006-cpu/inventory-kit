@@ -1,47 +1,73 @@
+
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import pandas as pd
+
 from .inventory import Inventory
 from .query import Filter, Projection
-
-if TYPE_CHECKING:
-    import pandas as pd
 
 
 class InventoryData:
     def __init__(self) -> None:
-        pass
+        self._inventory = None
 
     @classmethod
     def from_inventory(cls, inventory: Inventory) -> InventoryData:
-        pass
+        if not isinstance(inventory, Inventory):
+            raise TypeError("Se esperaba una instancia de Inventory")
+
+        instance = cls()
+        instance._inventory = inventory
+
+        return instance
 
     @classmethod
     def from_csv(cls, path: str, mapping: dict, kind: str) -> InventoryData:
         pass
 
     @classmethod
-    def from_api(cls, url: str, mapping: dict, kind: str, *, records_path: str | None = None) -> InventoryData:
+    def from_api(
+        cls,
+        url: str,
+        mapping: dict,
+        kind: str,
+        *,
+        records_path: str | None = None
+    ) -> InventoryData:
         pass
 
     @classmethod
-    def from_dataframe(cls, df: pd.DataFrame, mapping: dict, kind: str) -> InventoryData:
+    def from_dataframe(
+        cls,
+        df: pd.DataFrame,
+        mapping: dict,
+        kind: str
+    ) -> InventoryData:
         pass
 
-    def get_products(self, filter: Filter | None = None, projection: Projection | None = None) -> pd.DataFrame:
-        #Nota: Para la tarea 10 se precisa: DataFrame con la columna id, name y category (texto) y una fila por producto del catálogo.
-        #Nota: Para la tarea 10 se precisa: Si la fuente no tiene productos, devolver un DataFrame vacío (sin lanzar error).
-        pass
+    def get_products(
+        self,
+        filter: Filter | None = None,
+        projection: Projection | None = None
+    ) -> pd.DataFrame:
+        products = self._query_inventory_products(filter, projection)
+        return self._products_to_dataframe(products)
 
-    def get_events(self, filter: Filter | None = None, projection: Projection | None = None) -> pd.DataFrame:
-        #Nota: Para la tarea 10 se precisa:
-        #DataFrame con las columnas id, product_id, timestamp (datetime UTC), type, quantity (entero positivo), reason, unit_price, unit_cost.
-        #que acepte Filter({"type": "STOCK_REMOVED"}) (igualdad sobre type) tanto con Inventory como con fuentes externas.
-        #si no hay eventos, devolver un DataFrame vacío pero con todas esas columnas.
-        #Ademas: que acepte Filter({"type": {"$in": [lista de tipos]}}) (operador $in sobre type). 
-        pass
+    def get_events(
+        self,
+        filter: Filter | None = None,
+        projection: Projection | None = None
+    ) -> pd.DataFrame:
+        events = self._query_inventory_events(filter, projection)
+        return self._events_to_dataframe(events)
 
-    def get_stock_at(self, timestamp: str, filter: Filter | None = None) -> pd.DataFrame:
+    def get_stock_at(
+        self,
+        timestamp: str,
+        filter: Filter | None = None
+    ) -> pd.DataFrame:
+        # Pendiente de aclarar la integración con Inventory.stock_at,
+        # que necesita id y timestamp.
         pass
 
     def clean(self) -> None:
@@ -59,26 +85,83 @@ class InventoryData:
     def _fetch_api(self, url: str) -> dict | list:
         pass
 
-    def _extract_json_records(self, data: dict | list, records_path: str | None = None) -> list[dict]:
+    def _extract_json_records(
+        self,
+        data: dict | list,
+        records_path: str | None = None
+    ) -> list[dict]:
         pass
 
-    def _query_inventory_products(self, filter: Filter | None, projection: Projection | None) -> list[dict]:
-        pass
+    def _query_inventory_products(
+        self,
+        filter: Filter | None,
+        projection: Projection | None
+    ) -> list[dict]:
+        if self._inventory is None:
+            raise RuntimeError(
+                "No hay una instancia de Inventory conectada"
+            )
 
-    def _query_inventory_events(self, filter: Filter | None, projection: Projection | None) -> list[dict]:
-        pass
+        products = self._inventory.find(
+            filter=filter,
+            projection=projection
+        )
+
+        if products is None:
+            raise RuntimeError("No se pudieron obtener los productos")
+
+        return products
+
+    def _query_inventory_events(
+        self,
+        filter: Filter | None,
+        projection: Projection | None
+    ) -> list[dict]:
+        if self._inventory is None:
+            raise RuntimeError(
+                "No hay una instancia de Inventory conectada"
+            )
+
+        events = self._inventory.find_events(
+            filter=filter,
+            projection=projection
+        )
+
+        if events is None:
+            raise RuntimeError("No se pudieron obtener los eventos")
+
+        return events
 
     def _products_to_dataframe(self, products: list) -> pd.DataFrame:
-        pass
+        if not isinstance(products, list):
+            raise TypeError("Los productos deben estar en una lista")
+
+        if not products:
+            return pd.DataFrame()
+
+        return pd.DataFrame.from_records(products)
 
     def _events_to_dataframe(self, events: list) -> pd.DataFrame:
-        #Nota: Para la tarea 10 se precisa:reason, unit_price y unit_cost salen de los atributos del evento; la columna reason siempre existe (None si el evento no la tiene).
+        if not isinstance(events, list):
+            raise TypeError("Los eventos deben estar en una lista")
+
+        if not events:
+            return pd.DataFrame()
+
+        return pd.DataFrame.from_records(events)
+
+    def _rename_columns(
+        self,
+        df: pd.DataFrame,
+        mapping: dict
+    ) -> pd.DataFrame:
         pass
 
-    def _rename_columns(self, df: pd.DataFrame, mapping: dict) -> pd.DataFrame:
-        pass
-
-    def _normalize_types(self, df: pd.DataFrame, kind: str) -> pd.DataFrame:
+    def _normalize_types(
+        self,
+        df: pd.DataFrame,
+        kind: str
+    ) -> pd.DataFrame:
         pass
 
     def _normalize_dates(self, df: pd.DataFrame) -> pd.DataFrame:
@@ -89,21 +172,44 @@ class InventoryData:
         #los tipos quedan con los valores de EventType (STOCK_RECEIVED, STOCK_REMOVED, STOCK_ADJUSTED_IN, STOCK_ADJUSTED_OUT); la dirección la da el tipo y quantity es positiva.
         pass
 
-    def _handle_missing_values(self, df: pd.DataFrame, kind: str) -> pd.DataFrame:
+    def _handle_missing_values(
+        self,
+        df: pd.DataFrame,
+        kind: str
+    ) -> pd.DataFrame:
         pass
 
-    def _handle_duplicates(self, df: pd.DataFrame, kind: str) -> pd.DataFrame:
+    def _handle_duplicates(
+        self,
+        df: pd.DataFrame,
+        kind: str
+    ) -> pd.DataFrame:
         pass
 
-    def _validate_schema(self, df: pd.DataFrame, kind: str) -> None:
+    def _validate_schema(
+        self,
+        df: pd.DataFrame,
+        kind: str
+    ) -> None:
         pass
 
-    def _validate_references(self, products: pd.DataFrame, events: pd.DataFrame) -> None:
+    def _validate_references(
+        self,
+        products: pd.DataFrame,
+        events: pd.DataFrame
+    ) -> None:
         pass
 
-    def _filter_dataframe(self, df: pd.DataFrame, filter: Filter | None) -> pd.DataFrame:
+    def _filter_dataframe(
+        self,
+        df: pd.DataFrame,
+        filter: Filter | None
+    ) -> pd.DataFrame:
         pass
 
-    def _project_dataframe(self, df: pd.DataFrame, projection: Projection | None) -> pd.DataFrame:
+    def _project_dataframe(
+        self,
+        df: pd.DataFrame,
+        projection: Projection | None
+    ) -> pd.DataFrame:
         pass
-
