@@ -2,8 +2,12 @@ from .query import Filter, Projection, Sort
 import sqlite3
 import json
 from typing import Any
+from .query import Filter, Projection, Sort, _QueryCompiler
 
 class SQLiteStorage:
+
+    """Gestor de persistencia en SQLite para productos y eventos de inventario."""
+
     def __init__(self, path= ":memory:"):
         self.conn = sqlite3.connect(path, isolation_level=None)
         self.conn.execute("PRAGMA foreign_keys = ON")
@@ -23,38 +27,45 @@ class SQLiteStorage:
         )
 
         self.conn.execute(
-            """CREATE TABLE IF NOT EXISTS events (
-                id INTEGER PRIMARY KEY,
-                product_id TEXT NOT NULL REFERENCES products(id),
-                type TEXT NOT NULL CHECK (type IN (
-                    'PRODUCT_CREATED',
-                    'PRODUCT_DELETED',
+    """CREATE TABLE IF NOT EXISTS events (
+        id INTEGER PRIMARY KEY,
+        product_id TEXT NOT NULL REFERENCES products(id),
+        type TEXT NOT NULL CHECK (
+            type IN (
+                'PRODUCT_CREATED',
+                'PRODUCT_DELETED',
+                'STOCK_RECEIVED',
+                'STOCK_REMOVED',
+                'STOCK_ADJUSTED_IN',
+                'STOCK_ADJUSTED_OUT'
+            )
+        ),
+        quantity INTEGER NOT NULL,
+        timestamp TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CHECK (
+            (
+                type IN ('PRODUCT_CREATED', 'PRODUCT_DELETED')
+                AND quantity = 0
+            )
+            OR
+            (
+                type IN (
                     'STOCK_RECEIVED',
                     'STOCK_REMOVED',
                     'STOCK_ADJUSTED_IN',
                     'STOCK_ADJUSTED_OUT'
-                )),
-                quantity INTEGER NOT NULL,
-                timestamp TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                CHECK (
-                    (type IN ('PRODUCT_CREATED', 'PRODUCT_DELETED') AND quantity = 0)
-                    OR
-                    (type IN (
-                        'STOCK_RECEIVED',
-                        'STOCK_REMOVED',
-                        'STOCK_ADJUSTED_IN',
-                        'STOCK_ADJUSTED_OUT'
-                    ) AND quantity > 0)
                 )
-            )"""
+                AND quantity > 0
+            )
         )
-
+    )"""
+)
         self.conn.execute(
-            """CREATE INDEX IF NOT EXISTS idx_events_product
-            ON events(product_id, id)"""
-        )
-
+    """CREATE INDEX IF NOT EXISTS idx_events_product
+    ON events(product_id, id)"""
+)
        
+
         
     def close(self):
         self.conn.close()
@@ -85,9 +96,10 @@ class SQLiteStorage:
         return cursor.lastrowid #El id que la base le dio a la fila insertada
 
     def _get_event(self, event_id: int) -> tuple[int, str, str, int, str] | None:
-        cursor = self.conn.execute("""SELECT id, product_id, type, quantity, timestamp
-                                    FROM events
-                                    WHERE id = ?""", (event_id,))
+        cursor = self.conn.execute(
+            """SELECT id, product_id, type, quantity, timestamp
+                FROM events
+                WHERE id = ?""", (event_id,))
         return cursor.fetchone()
 
     def _begin_write(self) -> None:
@@ -101,6 +113,7 @@ class SQLiteStorage:
 
     
     def _calculate_stock(self, product_id: str) -> int:
+
         cursor = self.conn.execute("""
             SELECT COALESCE(SUM(CASE type
                 WHEN 'STOCK_RECEIVED' THEN quantity
@@ -114,7 +127,7 @@ class SQLiteStorage:
         """, (product_id,))
 
         resultado = cursor.fetchone()
-        return resultado[0]
+        return resultado[0] if resultado else 0
 
 
     def _get_product(self, product_id: str) -> tuple[str, str, str | None, str | None, str | None] | None:
@@ -122,8 +135,8 @@ class SQLiteStorage:
                                     FROM products
                                     WHERE id = ?
                                     AND active = 1;""", (product_id,))
-        resultado = cursor.fetchone()
-        return resultado
+        return cursor.fetchone()
+
 
     def _list_products(self) -> list[tuple[str, str, str | None, str | None, str | None]]:
         cursor = self.conn.execute("""SELECT id, name, category, description, attributes
@@ -150,16 +163,59 @@ class SQLiteStorage:
         return cursor.rowcount
 
     def _find_products(self, filter: Filter | None = None, projection: Projection | None = None, sort: Sort | None = None, limit: int | None = None, skip: int = 0, include_inactive: bool = False) -> list[dict]:
-        pass
+        compiler = _QueryCompiler()
+
+        sql, params = compiler._compile_query(
+            entity="events",
+            filter=filter,
+            projection=projection,
+            sort=sort,
+            limit=limit,
+            skip=skip
+        )
+
+        cursor = self._execute_query(sql, params)
+
+        columns = [column[0] for column in cursor.description]
+
+        return [
+            dict(zip(columns, row))
+            for row in cursor.fetchall()
+        ]
 
     def _find_events(self, filter: Filter | None = None, projection: Projection | None = None, sort: Sort | None = None, limit: int | None = None, skip: int = 0) -> list[dict]:
         pass
 
     def _count_products(self, filter: Filter | None = None, include_inactive: bool = False) -> int:
-        pass
+        compiler = _QueryCompiler()
+
+        sql, params = compiler._compile_query(
+        entity="products",
+        filter=filter,
+        projection=Projection({"id": 1}),
+        include_inactive=include_inactive
+        )   
+
+        count_sql = f"SELECT COUNT(*) FROM ({sql})"
+
+        cursor = self._execute_query(count_sql, params)
+
+        return cursor.fetchone()[0]
 
     def _count_events(self, filter: Filter | None = None) -> int:
-        pass
+        compiler = _QueryCompiler()
+
+        sql, params = compiler._compile_query(
+        entity="events",
+        filter=filter,
+        projection=Projection({"id": 1})
+        )
+
+        count_sql = f"SELECT COUNT(*) FROM ({sql})"
+
+        cursor = self._execute_query(count_sql, params)
+
+        return cursor.fetchone()[0]
 
     def _update_product(self, product_id: str, changes: dict) -> int:
         pass
@@ -174,7 +230,7 @@ class SQLiteStorage:
         pass
 
     def _execute_query(self, sql: str, parameters: list) -> sqlite3.Cursor:
-        pass
+        return self.conn.execute(sql, parameters)
 
     def _migrate_schema(self) -> None:
         pass
