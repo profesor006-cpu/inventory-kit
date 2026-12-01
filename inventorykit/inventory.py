@@ -1,3 +1,5 @@
+"""API pública de Inventory Kit."""
+
 from .query import Filter, Projection, Sort
 from .storage import SQLiteStorage
 from .exceptions import ProductNotFoundError, ProductAlreadyExistsError, StockLeftError, InsufficientStockError
@@ -8,6 +10,10 @@ from .exceptions import InvalidFilterError, InvalidProjectionError, InvalidSortE
 class Inventory:
     def __init__(self, path = ":memory:"):
         self._storage = SQLiteStorage(path)
+
+# ----------------------------------------------------------------------
+# Validaciones y conversiones auxiliares 
+# ----------------------------------------------------------------------
 
     def _validate_text(self, value: str, field: str) -> str:
         if type(value) is not str:
@@ -49,15 +55,16 @@ class Inventory:
             raise ValueError("Attributes contiene valores que no se pueden guardar como JSON")
         return attributes
     
-    def _require_product(self, product_id: str) -> None:
+    def _require_product(self, product_id: str) -> tuple:
         resultado = self._storage._get_product(product_id)
         if resultado is None:
             raise ProductNotFoundError(f"El producto de id: {product_id} no existe")
+        return resultado
 
     #Convierte una tupla de la BD a un Product
     def _row_to_product(self, row: tuple) -> Product:
         product_id, name, category, description, attributes_json = row
-        attributes = json.loads(attributes_json)
+        attributes = json.loads(attributes_json)if isinstance(attributes_json, str) else attributes_json
         return Product(product_id, name, category, description, attributes)
 
     #Convierte una tupla de la bd en un InventoryEvent
@@ -65,26 +72,144 @@ class Inventory:
         event_id, product_id, event_type, quantity, timestamp = row
         return InventoryEvent(event_id, product_id, event_type, quantity, timestamp)
 
-    def add_one(self, id: str, name: str, *, category:str | None = None, description: str | None = None, attributes: dict | None = None) -> Product:
-        #Primero validamos todo, así si algo está mal no afecta a la BD
+    def _rows_to_products(self, rows: list) -> list[Product]:
+        return [self._row_to_product(row) for row in rows]
+
+    def _rows_to_events(self, rows: list) -> list[InventoryEvent]:
+        return [self._row_to_event(row) for row in rows]
+
+    def _rows_to_dicts(self, rows: list) -> list[dict]:
+        pass
+
+# ----------------------------------------------------------------------
+# Coordinadores de transacciones atómicas 
+# ----------------------------------------------------------------------
+
+    def _execute_transaction(self, operation, *args, **kwargs):
+        """Ejecuta una función dentro de una transacción atómica protegida por BEGIN IMMEDIATE."""
+        self._storage._begin_write()
+        try:
+            result = operation(*args, **kwargs)
+            self._storage._commit()
+            return result
+        except BaseException:
+            self._storage._rollback()
+            raise
+
+    def _execute_batch(self, operation, items: list) -> list:
+        """Aplica una operación sobre una lista de elementos dentro de una única transacción."""
+        if not isinstance(items, list):
+            raise TypeError("El argumento del lote debe ser una lista")
+        self._storage._begin_write()
+        try:
+            results = [operation(item) for item in items]
+            self._storage._commit()
+            return results
+        except BaseException:
+            self._storage._rollback()
+            raise
+
+# ----------------------------------------------------------------------
+# Primitivas internas (Sin commit ni rollback por separado)
+# ----------------------------------------------------------------------
+
+    def _add_internal(
+    self,
+    id: str,
+    name: str,
+    category: str | None = None,
+    description: str | None = None,
+    attributes: dict | None = None,
+    ) -> Product:
         id = self._validate_text(id, "id")
         name = self._validate_text(name, "name")
         category = self._validate_optional_text(category, "category")
         description = self._validate_optional_text(description, "description")
         attributes = self._validate_attributes(attributes)
-        #Ahora si, la escritura en BD
-        self._storage._begin_write()
-        try:
-            if self._storage._product_exists(id):
-                raise ProductAlreadyExistsError(f"El id {id!r} ya está en uso")
-            self._storage._insert_product(id, name, category, description, attributes)
-            self._storage._insert_event(id, EventType.PRODUCT_CREATED, 0) #Cuando lo creamos su cantidad es 0
-            self._storage._commit()
-        except BaseException:
-            #Si hubo un error hay que deshacer lo que quedo hecho a medias
-            self._storage._rollback()
-            raise
-        return Product(id, name, category, description, dict(attributes))         
+
+        if self._storage._product_exists(id):
+            raise ProductAlreadyExistsError(f"El id {id!r} ya está en uso")
+
+        self._storage._insert_product(id, name, category, description, attributes)
+        self._storage._insert_event(id, EventType.PRODUCT_CREATED, 0)
+        return Product(id, name, category, description, dict(attributes))
+
+
+    def _receive_internal(
+        self,
+        id: str,
+        quantity: int,
+        attributes: dict | None = None,
+    ) -> InventoryEvent:
+        id = self._validate_text(id, "id")
+        quantity = self._validate_quantity(quantity)
+        attributes = self._validate_attributes(attributes)
+        self._require_product(id)
+
+        event_id = self._storage._insert_event(id, EventType.STOCK_RECEIVED, quantity)
+        return self._row_to_event(self._storage._get_event(event_id))
+
+
+    def _remove_internal(
+        self,
+        id: str,
+        quantity: int,
+        attributes: dict | None = None,
+        current_balance: int | None = None,
+    ) -> InventoryEvent:
+        id = self._validate_text(id, "id")
+        quantity = self._validate_quantity(quantity)
+        attributes = self._validate_attributes(attributes)
+        self._require_product(id)
+
+        available = (
+            current_balance
+            if current_balance is not None
+            else self._storage._calculate_stock(id)
+        )
+        if quantity > available:
+            raise InsufficientStockError(
+                f"Stock insuficiente para {id!r}: hay {available} y se pidieron {quantity}"
+            )
+
+        event_id = self._storage._insert_event(id, EventType.STOCK_REMOVED, quantity)
+        return self._row_to_event(self._storage._get_event(event_id))
+
+
+    def _delete_internal(self, id: str) -> InventoryEvent:
+        id = self._validate_text(id, "id")
+        self._require_product(id)
+
+        if self._storage._calculate_stock(id) > 0:
+            raise StockLeftError(f"El producto {id!r} todavía tiene stock")
+
+        self._storage._deactivate_product(id)
+        event_id = self._storage._insert_event(id, EventType.PRODUCT_DELETED, 0)
+        return self._row_to_event(self._storage._get_event(event_id))
+
+# -----------------------------------------------------------------------
+# Operaciones públicas individuales (_one) 
+# -----------------------------------------------------------------------
+
+    def add_one(
+    self,
+    id: str,
+    name: str,
+    *,
+    category: str | None = None,
+    description: str | None = None,
+    attributes: dict | None = None,
+    ) -> Product:
+        return self._execute_transaction(
+            self._add_internal, id, name, category, description, attributes
+        )        
+
+    def get_one(self, id: str) -> Product:
+        id = self._validate_text(id, "id")
+        row = self._storage._get_product(id)
+        if row is None:
+            raise ProductNotFoundError(f"El producto con id {id!r} no existe")
+        return self._row_to_product(row)
 
     def receive_one(self, id: str, quantity: int) -> InventoryEvent:
         #Registra una entrada de mercadería, validando antes de modificar la BD
@@ -120,13 +245,21 @@ class Inventory:
             raise
         return self._row_to_event(self._storage._get_event(event_id))
 
+    def delete_one(self, id: str) -> InventoryEvent:
+        return self._execute_transaction(self._delete_internal, id)
+
+# ----------------------------------------------------------------------
+# Consultas y utilidades existentes (Línea base v1.0)
+# ----------------------------------------------------------------------
+
     def stock(self, id: str) -> int:
         id = self._validate_text(id, "id")
         res = self._storage._get_product(id)
         if res is None:
             raise ProductNotFoundError("El producto no existe en la base de datos.")  
         return self._storage._calculate_stock(id)
-
+    
+    """
     def get_one(self, id: str) -> Product:
         id = self._validate_text(id, "id")
         #El get solo devuelve productos activos
@@ -134,6 +267,7 @@ class Inventory:
         if row is None: #No existe en la BD un producto con ese id
             raise ProductNotFoundError(f"El producto de id: {id} no existe")
         return self._row_to_product(row)
+    """
 
     def delete_one(self, id: str) -> InventoryEvent:
         id = self._validate_text(id, "id")
@@ -171,54 +305,136 @@ class Inventory:
     def __exit__(self, exc_type, exc_value, traceback):
         self.close()
 
-    def add_many(self, products: list[dict]) -> list[Product]:
-        pass
+# Métodos compatibles con v1.0 para compatibilidad hacia atrás
 
-    def get_many(self, ids: list[str]) -> list[Product]:
-        if type(ids) is not list:
-            raise TypeError("Se esperaba una lista de IDs")
-
-        for id in ids:
-            self._validate_text(id, "id")
-
-        if not ids:
-            return []
-
-        rows = self.find(
-            Filter({"id": {"$in": ids}})
+    def add(self, id: str, name: str, *, category=None, description=None, attributes=None):
+        return self.add_one(
+            id, name, category=category, description=description, attributes=attributes
         )
 
-        products = {}
+    def get(self, id: str):
+        return self.get_one(id)
 
-        for row in rows:
-            products[row["id"]] = Product(
-                row["id"],
-                row["name"],
-                row["category"],
-                row["description"],
-                row["attributes"]
-            )
 
-        result = []
+    def receive(self, id: str, quantity: int):
+        return self.receive_one(id, quantity)
 
-        for id in ids:
-            if id not in products:
-                raise ProductNotFoundError(
-                    f"El producto {id} no existe"
-                )
 
-            result.append(products[id])
+    def remove(self, id: str, quantity: int):
+        return self.remove_one(id, quantity)
 
-        return result
+
+    def delete(self, id: str):
+        return self.delete_one(id)
+
+
+    def list_products(self):
+        rows = self._storage._list_products()
+        return self._rows_to_products(rows)
+
+# ----------------------------------------------------------------------
+# Operaciones públicas por lote (_many)
+# ----------------------------------------------------------------------
+
+    def add_many(self, products: list[dict]) -> list[Product]:
+            if not isinstance(products, list):
+                raise TypeError("products debe ser una lista de diccionarios")
+            
+            # Validación previa de IDs duplicados en el propio lote de entrada
+            seen_ids = set()
+            for p in products:
+                if not isinstance(p, dict):
+                    raise TypeError("Cada elemento de products debe ser un diccionario")
+                prod_id = p.get("id")
+                if prod_id in seen_ids:
+                    raise ValueError(f"ID duplicado dentro del mismo lote de entrada: {prod_id!r}")
+                seen_ids.add(prod_id)
+
+            def _batch_add(items):
+                created = []
+                for item in items:
+                    prod = self._add_internal(
+                        id=item["id"],
+                        name=item["name"],
+                        category=item.get("category"),
+                        description=item.get("description"),
+                        attributes=item.get("attributes"),
+                    )
+                    created.append(prod)
+                return created
+
+            return self._execute_transaction(_batch_add, products)
+    
+    def get_many(self, ids: list[str]) -> list[Product]:
+        if not isinstance(ids, list):
+            raise TypeError("ids debe ser una lista de strings")
+        for item_id in ids:
+            self._validate_text(item_id, "id")
+        return [self.get_one(item_id) for item_id in ids]
 
     def delete_many(self, ids: list[str]) -> list[InventoryEvent]:
-        pass
+        if not isinstance(ids, list):
+            raise TypeError("ids debe ser una lista de strings")
+
+        def _batch_delete(items):
+            events = []
+            for item_id in items:
+                ev = self._delete_internal(item_id)
+                events.append(ev)
+            return events
+
+        return self._execute_transaction(_batch_delete, ids)
 
     def receive_many(self, movements: list[dict]) -> list[InventoryEvent]:
-        pass
+        if not isinstance(movements, list):
+            raise TypeError("movements debe ser una lista de diccionarios")
+
+        def _batch_receive(items):
+            events = []
+            for m in items:
+                if not isinstance(m, dict):
+                    raise TypeError("Cada movimiento debe ser un diccionario")
+                ev = self._receive_internal(
+                    id=m["id"],
+                    quantity=m["quantity"],
+                    attributes=m.get("attributes"),
+                )
+                events.append(ev)
+            return events
+
+        return self._execute_transaction(_batch_receive, movements)
 
     def remove_many(self, movements: list[dict]) -> list[InventoryEvent]:
-        pass
+        if not isinstance(movements, list):
+            raise TypeError("movements debe ser una lista de diccionarios")
+
+        def _batch_remove(items):
+            # Saldo virtual proyectado en memoria para detectar sobreventas en lotes con productos repetidos
+            virtual_balances: dict[str, int] = {}
+            events = []
+            for m in items:
+                if not isinstance(m, dict):
+                    raise TypeError("Cada movimiento debe ser un diccionario")
+                prod_id = self._validate_text(m["id"], "id")
+                qty = self._validate_quantity(m["quantity"])
+
+                if prod_id not in virtual_balances:
+                    self._require_product(prod_id)
+                    virtual_balances[prod_id] = self._storage._calculate_stock(prod_id)
+
+                current_bal = virtual_balances[prod_id]
+                ev = self._remove_internal(
+                    prod_id, qty, m.get("attributes"), current_balance=current_bal
+                )
+                virtual_balances[prod_id] -= qty
+                events.append(ev)
+            return events
+
+        return self._execute_transaction(_batch_remove, movements)
+
+# ----------------------------------------------------------------------
+# Otros
+# -----------------------------------------------------------------------
 
     def update_one(self, filter: Filter, changes: dict) -> int:
         pass
@@ -310,9 +526,6 @@ class Inventory:
         if sort is not None and not isinstance(sort, Sort):
             raise InvalidSortError("Ordenamiento inválido")
 
-    def _validate_update(self, changes: dict) -> None:
-        pass
-
     def _validate_pagination(self, limit: int | None, skip: int) -> None:
         if limit is not None:
             if type(limit) is not int or limit < 0:
@@ -321,50 +534,39 @@ class Inventory:
         if type(skip) is not int or skip < 0:
             raise ValueError("Skip inválido")
 
+# -------------------------------------------------------------------------
+# Métodos reservados para fases posteriores
+# -------------------------------------------------------------------------
+
+    def update_one(self, filter: Filter, changes: dict) -> int:
+        pass
+
+    def update_many(self, filter: Filter, changes: dict) -> int:
+        pass
+
+    def stock_at(self, id: str, timestamp: str) -> int:
+        pass
+
+    def adjust_stock(self, id: str, actual_quantity: int) -> InventoryEvent | None:
+        pass
+
+    def set_minimum_stock(self, id: str, quantity: int) -> Product:
+        pass
+
+    def low_stock(self) -> list[dict]:
+        pass
+
+    def _validate_update(self, changes: dict) -> None:
+        pass
+
     def _validate_stock_adjustment(self, actual_quantity: int) -> None:
-        pass
-
-    def _add_internal(self, id: str, name: str, category: str | None = None, description: str | None = None, attributes: dict | None = None) -> Product:
-        pass
-
-    def _receive_internal(self, id: str, quantity: int, attributes: dict | None = None) -> InventoryEvent:
-        pass
-
-    def _remove_internal(self, id: str, quantity: int, attributes: dict | None = None) -> InventoryEvent:
-        pass
-
-    def _delete_internal(self, id: str) -> InventoryEvent:
         pass
 
     def _update_internal(self, id: str, changes: dict) -> int:
         pass
 
-    def _adjust_stock_internal(self, id: str, actual_quantity: int) -> InventoryEvent | None:
+    def _adjust_stock_internal(
+        self, id: str, actual_quantity: int
+    ) -> InventoryEvent | None:
         pass
 
-    def _execute_transaction(self, operation, *args, **kwargs):
-        pass
-
-    def _execute_batch(self, operation, items: list) -> list:
-        pass
-
-    def _rows_to_products(self, rows: list) -> list[Product]:
-        pass
-
-    def _rows_to_events(self, rows: list) -> list[InventoryEvent]:
-        pass
-
-    def _rows_to_dicts(self, rows: list) -> list[dict]:
-        result = []
-
-        for row in rows:
-            item = dict(row)
-
-        if isinstance(item.get("attributes"), str):
-            item["attributes"] = json.loads(
-                item["attributes"]
-            )
-
-        result.append(item)
-
-        return result

@@ -168,6 +168,8 @@ class InventoryData:
         pass
 
     def _normalize_event_types(self, df: pd.DataFrame) -> pd.DataFrame:
+        #Nota: Para la tarea 10:
+        #los tipos quedan con los valores de EventType (STOCK_RECEIVED, STOCK_REMOVED, STOCK_ADJUSTED_IN, STOCK_ADJUSTED_OUT); la dirección la da el tipo y quantity es positiva.
         pass
 
     def _handle_missing_values(
