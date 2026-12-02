@@ -1,3 +1,4 @@
+
 """API pública de Inventory Kit."""
 
 from .query import Filter, Projection, Sort
@@ -188,7 +189,7 @@ class Inventory:
         return self._row_to_event(self._storage._get_event(event_id))
 
 # -----------------------------------------------------------------------
-# Operaciones públicas individuales (_one) 
+# Operaciones públicas individuales (_one)
 # -----------------------------------------------------------------------
 
     def add_one(
@@ -436,11 +437,46 @@ class Inventory:
 # Otros
 # -----------------------------------------------------------------------
 
+    # Actualiza un solo producto que coincida con el filtro, dentro de una transacción.
     def update_one(self, filter: Filter, changes: dict) -> int:
-        pass
+        self._validate_query(filter, None, None)
+        self._validate_update(changes)
 
+        def operation():
+            rows = self._storage._find_products(
+                filter=filter,
+                projection=Projection({"id": 1}),
+                limit=1
+            )
+
+            if not rows:
+                return 0
+
+            product_id = rows[0]["id"]
+            return self._update_internal(product_id, changes)
+
+        return self._execute_transaction(operation)
+
+    # Actualiza todos los productos que coincidan con el filtro, dentro de una única transacción.
     def update_many(self, filter: Filter, changes: dict) -> int:
-        pass
+        self._validate_query(filter, None, None)
+        self._validate_update(changes)
+
+        def operation():
+            rows = self._storage._find_products(
+                filter=filter,
+                projection=Projection({"id": 1})
+            )
+
+            updated = 0
+
+            for row in rows:
+                updated += self._update_internal(row["id"], changes)
+
+            return updated
+
+        return self._execute_transaction(operation)
+
 
     def stock_at(self, id: str, timestamp: str) -> int:
         pass
@@ -538,12 +574,6 @@ class Inventory:
 # Métodos reservados para fases posteriores
 # -------------------------------------------------------------------------
 
-    def update_one(self, filter: Filter, changes: dict) -> int:
-        pass
-
-    def update_many(self, filter: Filter, changes: dict) -> int:
-        pass
-
     def stock_at(self, id: str, timestamp: str) -> int:
         pass
 
@@ -556,17 +586,87 @@ class Inventory:
     def low_stock(self) -> list[dict]:
         pass
 
+    # Valida los campos y atributos permitidos antes de realizar una actualización.
     def _validate_update(self, changes: dict) -> None:
-        pass
+        if type(changes) is not dict:
+            raise TypeError("Los cambios deben ser un diccionario")
+
+        if not changes:
+            raise ValueError("Debe especificar al menos un cambio")
+
+        allowed_fields = {
+            "name",
+            "category",
+            "description",
+            "$set",
+            "$unset"
+        }
+
+        for field in changes:
+            if type(field) is not str:
+                raise TypeError("Los nombres de los campos deben ser strings")
+
+            if field not in allowed_fields:
+                raise ValueError(f"Campo de actualización no permitido: {field!r}")
+
+        # Validar campos principales.
+        if "name" in changes:
+            self._validate_text(changes["name"], "name")
+
+        if "category" in changes:
+            self._validate_optional_text(changes["category"], "category")
+
+        if "description" in changes:
+            self._validate_optional_text(changes["description"], "description")
+
+        # Validar $set.
+        set_attributes = changes.get("$set", {})
+
+        if type(set_attributes) is not dict:
+            raise TypeError("$set debe contener un diccionario")
+
+        self._validate_attributes(set_attributes)
+
+        # Validar $unset.
+        unset_attributes = changes.get("$unset", {})
+
+        if type(unset_attributes) is not dict:
+            raise TypeError("$unset debe contener un diccionario")
+
+        for key in unset_attributes:
+            if type(key) is not str:
+                raise TypeError("Las claves de $unset deben ser strings")
+
+            if not key.strip():
+                raise ValueError("Las claves de $unset no pueden estar vacías")
+
+        # Evitar establecer y eliminar el mismo atributo a la vez.
+        duplicated = set(set_attributes) & set(unset_attributes)
+
+        if duplicated:
+            raise ValueError(
+                f"No se puede usar $set y $unset sobre los mismos atributos: {duplicated}"
+            )
+
+        if not changes or (
+            not any(field in changes for field in ("name", "category", "description"))
+            and not set_attributes
+            and not unset_attributes
+        ):
+            raise ValueError("Debe especificar al menos un cambio efectivo")
 
     def _validate_stock_adjustment(self, actual_quantity: int) -> None:
         pass
 
+    # Verifica que el producto exista y aplica los cambios en la base de datos.
     def _update_internal(self, id: str, changes: dict) -> int:
-        pass
+        id = self._validate_text(id, "id")
+        self._validate_update(changes)
+        self._require_product(id)
+        return self._storage._update_product(id, changes)
+
 
     def _adjust_stock_internal(
         self, id: str, actual_quantity: int
     ) -> InventoryEvent | None:
         pass
-
