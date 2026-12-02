@@ -166,7 +166,7 @@ class SQLiteStorage:
         compiler = _QueryCompiler()
 
         sql, params = compiler._compile_query(
-            entity="events",
+            entity="products",
             filter=filter,
             projection=projection,
             sort=sort,
@@ -217,11 +217,86 @@ class SQLiteStorage:
 
         return cursor.fetchone()[0]
 
+    # T04: Actualiza los campos principales y los atributos de un producto.
     def _update_product(self, product_id: str, changes: dict) -> int:
-        pass
+        allowed_fields = ("name", "category", "description")
 
+        fields_to_update = {
+            field: changes[field]
+            for field in allowed_fields
+            if field in changes
+        }
+
+        updated = 0
+
+        if fields_to_update:
+            assignments = ", ".join(
+                f"{field} = ?" for field in fields_to_update
+            )
+
+            values = list(fields_to_update.values())
+            values.append(product_id)
+
+            cursor = self.conn.execute(
+                f"""
+                UPDATE products
+                SET {assignments}
+                WHERE id = ? AND active = 1
+                """,
+                values
+            )
+
+            updated = cursor.rowcount
+
+        if "$set" in changes or "$unset" in changes:
+            attributes_updated = self._update_attributes(
+                product_id,
+                changes
+            )
+
+            updated = max(updated, attributes_updated)
+
+        return updated
+
+    # T04: Aplica $set y $unset sobre los atributos JSON del producto.
     def _update_attributes(self, product_id: str, changes: dict) -> int:
-        pass
+        cursor = self.conn.execute(
+            """
+            SELECT attributes
+            FROM products
+            WHERE id = ? AND active = 1
+            """,
+            (product_id,)
+        )
+
+        row = cursor.fetchone()
+
+        if row is None:
+            return 0
+
+        attributes = json.loads(row[0])
+
+        for key, value in changes.get("$set", {}).items():
+            attributes[key] = value
+
+        for key in changes.get("$unset", {}):
+            attributes.pop(key, None)
+
+        attributes_json = json.dumps(
+            attributes,
+            ensure_ascii=False
+        )
+
+        cursor = self.conn.execute(
+            """
+            UPDATE products
+            SET attributes = ?
+            WHERE id = ? AND active = 1
+            """,
+            (attributes_json, product_id)
+        )
+
+        return cursor.rowcount
 
     def _get_stock_at(self, product_id: str, timestamp: str) -> int:
         pass
