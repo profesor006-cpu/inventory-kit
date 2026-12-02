@@ -13,34 +13,59 @@ class SQLiteStorage:
         self.conn.execute("PRAGMA foreign_keys = ON")
         self._create_tables()
 
+    
     def _create_tables(self):
         self.conn.execute(
-                    """CREATE TABLE IF NOT EXISTS products (
-                    id TEXT PRIMARY KEY,
-                    name TEXT NOT NULL,
-                    active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0, 1)),
-                    category TEXT,
-                    description TEXT,
-                    attributes TEXT NOT NULL DEFAULT '{}')""")
+            """CREATE TABLE IF NOT EXISTS products (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0, 1)),
+                category TEXT,
+                description TEXT,
+                attributes TEXT NOT NULL DEFAULT '{}'
+            )"""
+        )
+
         self.conn.execute(
-                    """CREATE TABLE IF NOT EXISTS events (
-                    id INTEGER PRIMARY KEY,
-                    product_id TEXT NOT NULL REFERENCES products(id),
-                    type TEXT NOT NULL CHECK (
-                    type IN (
-                    'PRODUCT_CREATED',
-                    'PRODUCT_DELETED',
+    """CREATE TABLE IF NOT EXISTS events (
+        id INTEGER PRIMARY KEY,
+        product_id TEXT NOT NULL REFERENCES products(id),
+        type TEXT NOT NULL CHECK (
+            type IN (
+                'PRODUCT_CREATED',
+                'PRODUCT_DELETED',
+                'STOCK_RECEIVED',
+                'STOCK_REMOVED',
+                'STOCK_ADJUSTED_IN',
+                'STOCK_ADJUSTED_OUT'
+            )
+        ),
+        quantity INTEGER NOT NULL,
+        timestamp TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CHECK (
+            (
+                type IN ('PRODUCT_CREATED', 'PRODUCT_DELETED')
+                AND quantity = 0
+            )
+            OR
+            (
+                type IN (
                     'STOCK_RECEIVED',
-                    'STOCK_REMOVED'
-                    )),
-                    quantity INTEGER NOT NULL,
-                    timestamp TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    CHECK( 
-                    type IN  ('PRODUCT_CREATED','PRODUCT_DELETED') AND quantity = 0
-                    OR
-                    (type IN ('STOCK_RECEIVED', 'STOCK_REMOVED') AND quantity > 0)))""")
+                    'STOCK_REMOVED',
+                    'STOCK_ADJUSTED_IN',
+                    'STOCK_ADJUSTED_OUT'
+                )
+                AND quantity > 0
+            )
+        )
+    )"""
+)
         self.conn.execute(
-            """CREATE INDEX IF NOT EXISTS idx_events_product ON events(product_id, id)""")
+    """CREATE INDEX IF NOT EXISTS idx_events_product
+    ON events(product_id, id)"""
+)
+       
+
         
     def close(self):
         self.conn.close()
@@ -86,18 +111,24 @@ class SQLiteStorage:
     def _rollback(self) -> None:
         self.conn.rollback()
 
+    
     def _calculate_stock(self, product_id: str) -> int:
-        cursor = self.conn.execute(
-            """SELECT COALESCE(SUM(CASE type
-                    WHEN 'STOCK_RECEIVED' THEN quantity
-                    WHEN 'STOCK_REMOVED' THEN -quantity
-                    WHEN 'STOCK_ADJUSTED_OUT' THEN -quantity
-                    ELSE 0
-                    END), 0)
-                FROM events
-                WHERE product_id = ?""", (product_id,))
+
+        cursor = self.conn.execute("""
+            SELECT COALESCE(SUM(CASE type
+                WHEN 'STOCK_RECEIVED' THEN quantity
+                WHEN 'STOCK_ADJUSTED_IN' THEN quantity
+                WHEN 'STOCK_REMOVED' THEN -quantity
+                WHEN 'STOCK_ADJUSTED_OUT' THEN -quantity
+                ELSE 0
+            END), 0)
+            FROM events
+            WHERE product_id = ?
+        """, (product_id,))
+
         resultado = cursor.fetchone()
         return resultado[0] if resultado else 0
+
 
     def _get_product(self, product_id: str) -> tuple[str, str, str | None, str | None, str | None] | None:
         cursor = self.conn.execute("""SELECT id, name, category, description, attributes
