@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import inspect
+import logging
+import sqlite3
 import math
 import ast
 import textwrap
@@ -22,6 +24,7 @@ TEAL = "#287F88"
 AMBER = "#AC7828"
 NAVY = "#142B46"
 MISSING = object()
+LOG = logging.getLogger("inventorykit.dashboard")
 
 PAGES = {
     "GESTIÓN": ["Resumen", "Productos", "Movimientos", "Ajustes y alertas", "Historial", "Consultas avanzadas"],
@@ -148,29 +151,19 @@ CSS = """
 [data-baseweb="popover"], [data-baseweb="menu"], [role="listbox"] {background:#fff!important;color:var(--ik-navy)!important;color-scheme:light;border-radius:14px;}
 [data-baseweb="popover"] *, [role="listbox"] * {color:var(--ik-navy)!important;}
 [data-baseweb="menu"] [role="option"]:hover,[role="listbox"] [role="option"]:hover {background:#eef5fa!important;}
-[data-testid="stSidebar"] {
-  background:linear-gradient(180deg,#17324b 0%, #183b58 42%, #18324b 100%)!important;
-  min-width:266px;border:none;
-}
-[data-testid="stSidebar"] [data-testid="stSidebarContent"] {padding-top:.65rem;}
-[data-testid="stSidebar"] :is(p,label,h1,h2,h3) {color:#ecf2f7!important;}
-[data-testid="stSidebar"] [data-testid="stCaptionContainer"] p {color:#b8ccdd!important;font-size:12px!important;}
-[data-testid="stSidebar"] [data-testid="stVerticalBlock"] {gap:.35rem;}
-[data-testid="stSidebar"] [data-testid="stButton"] button {
-  justify-content:flex-start;text-align:left;min-height:39px;padding:8px 13px;background:transparent!important;color:#dce8f2!important;border:0!important;border-radius:13px!important;transition:all .16s ease;
-}
-[data-testid="stSidebar"] [data-testid="stButton"] button p {color:inherit!important;font-size:13.8px;font-weight:560;}
-[data-testid="stSidebar"] [data-testid="stButton"] button[kind="primary"] {
-  background:linear-gradient(135deg,rgba(61,114,153,.82) 0%, rgba(33,88,120,.95) 100%)!important;color:#fff!important;
-  box-shadow:inset 0 0 0 1px rgba(130,185,216,.24), 0 10px 22px rgba(6,16,25,.22);
-}
-[data-testid="stSidebar"] [data-testid="stButton"] button:hover {background:rgba(255,255,255,.07)!important;}
-[data-testid="stSidebar"] [data-baseweb="select"] > div {
-  background:rgba(255,255,255,.08)!important;color:#fff!important;border:1px solid rgba(151,183,206,.38)!important;border-radius:14px;
-}
-[data-testid="stSidebar"] [data-baseweb="select"] * {color:#fff!important;}
-[data-testid="stSidebar"] [data-baseweb="select"] svg,[data-testid="stSidebar"] button svg {fill:#dce8f2!important;color:#dce8f2!important;}
-[data-testid="stSidebar"] hr {border-color:#35536b!important;}
+
+
+
+
+
+
+
+
+
+
+
+
+
 .ik-brand {display:flex;align-items:center;gap:13px;padding:12px 3px 22px;}
 .ik-mark {
   width:44px;height:44px;border-radius:16px;
@@ -180,7 +173,7 @@ CSS = """
 }
 .ik-brand-name {font-size:20px;font-weight:760;color:#fff;letter-spacing:-.03em;}
 .ik-brand-sub {font-size:12.5px;color:#b8ccdd;margin-top:2px;}
-.ik-nav-label {font-size:11px;letter-spacing:.13em;font-weight:760;color:#aac4d8;padding:16px 10px 6px;}
+
 .ik-footer {font-size:11px;line-height:1.68;color:#b8ccdd;padding-top:10px;}
 .ik-topline {display:flex;align-items:center;justify-content:space-between;gap:14px;color:#617c91;font-size:13.2px;flex-wrap:wrap;}
 .ik-hero {
@@ -249,13 +242,13 @@ CSS = """
 .ik-legend i {width:10px;height:10px;display:inline-block;border-radius:4px;}
 @media(max-width:1100px){.block-container,[data-testid="stMainBlockContainer"]{padding-left:1.15rem;padding-right:1.15rem}.ik-kpi{padding:14px}.ik-kpi-value{font-size:25px}.ik-hero{padding:1.05rem 1.1rem}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
-[data-testid="stMain"] :is(button,input,textarea,select), [data-testid="stSidebar"] :is(button,input,textarea,select) {font-family:Inter,"Segoe UI",Arial,sans-serif;}
+
 [data-testid="stMain"] [role="radiogroup"] label * {color:var(--ik-navy)!important;}
 [data-testid="stMain"] [data-testid="stCode"] {border-radius:16px;overflow:hidden;box-shadow:inset 0 0 0 1px #e4edf4;}
 [data-testid="stMain"] [data-testid="stCode"] pre {background:#eef4f8!important;color:var(--ik-navy)!important;}
 [data-testid="stMain"] [data-testid="stCode"] pre span {color:var(--ik-navy)!important;}
-[data-testid="stSidebar"] [data-testid="stButton"] button > div {width:100%;text-align:left;justify-content:flex-start;}
-[data-testid="stSidebar"] [data-testid="stButton"] button p {text-align:left;}
+
+
 [data-testid="stMain"] [data-testid="stCheckbox"] {min-height:35px;}
 [data-testid="stMain"] [data-testid="stCheckbox"] label * {color:var(--ik-navy)!important;}
 [data-testid="stMain"] [data-testid="stFileUploaderDropzone"] {background:#eef4f8!important;color:var(--ik-navy)!important;border-radius:15px;border:1px dashed #ccdbe7;}
@@ -284,23 +277,23 @@ CSS = """
 [data-testid="stMain"] [data-testid="stButton"] button,[data-testid="stMain"] [data-testid="stFormSubmitButton"] button {border-radius:11px!important;box-shadow:none;min-height:44px;}
 [data-testid="stMain"] button[kind="primary"], [data-testid="stMain"] button[kind="primaryFormSubmit"] {background:linear-gradient(115deg,#254e78,#287f88)!important;box-shadow:0 5px 14px #254e7820;}
 [data-testid="stMain"] [data-testid="stButton"] button:hover,[data-testid="stMain"] [data-testid="stFormSubmitButton"] button:hover {transform:none;box-shadow:0 5px 14px #254e7818;}
-[data-testid="stMain"] button:focus-visible,[data-testid="stSidebar"] button:focus-visible {outline:2px solid #287f88!important;outline-offset:3px;}
+
 [data-testid="stMain"] button:disabled {opacity:.65;}
-[data-testid="stSidebar"] {background:linear-gradient(164deg,#14283f 0%,#1c3b54 64%,#152d43 100%)!important;min-width:258px;box-shadow:4px 0 24px #142b460b;}
-[data-testid="stSidebar"] [data-testid="stSidebarContent"] {padding-top:.25rem;}
-[data-testid="stSidebar"] [data-testid="stVerticalBlock"] {gap:.25rem;}
-[data-testid="stSidebar"] [data-testid="stButton"] button {min-height:38px;border-radius:10px!important;}
-[data-testid="stSidebar"] [data-testid="stButton"] button p {font-size:14px;line-height:1.3;}
-[data-testid="stSidebar"] [data-testid="stButton"] button[kind="primary"] {background:linear-gradient(100deg,#326081,#326d7e)!important;box-shadow:inset 3px 0 #a6d8d7!important;}
-[data-testid="stSidebar"] [data-testid="stButton"] button[kind="primary"]:hover {background:#376b8b!important;}
-[data-testid="stSidebar"] [data-testid="stCaptionContainer"] p {color:#c4d5e2!important;}
-[data-testid="stSidebar"] [data-baseweb="select"] > div {background:#edf4f7!important;border:1px solid #b8cedd!important;color:#142b46!important;min-height:40px;}
-[data-testid="stSidebar"] [data-baseweb="select"] :is(input,span,div) {color:#142b46!important;}
-[data-testid="stSidebar"] [data-baseweb="select"] svg {fill:#466781!important;color:#466781!important;}
+
+
+
+
+
+
+
+
+
+
+
 .ik-brand {padding:11px 3px 15px;gap:11px;}
 .ik-mark {background:linear-gradient(145deg,#79b4b8,#317f89 68%,#28577b);border-radius:13px;box-shadow:0 8px 22px #071c3166;}
 .ik-brand-name {font-size:21px;letter-spacing:-.045em;}
-.ik-nav-label {font-size:11px;letter-spacing:.16em;color:#b7cddd;padding:13px 10px 3px;}
+
 .ik-footer {color:#b9d0e0;}
 .ik-topline {font-size:13px;color:#496278;gap:8px;min-height:24px;}
 .ik-hero {
@@ -350,6 +343,30 @@ CSS = """
 @media(max-width:700px){.ik-hero-art{display:none;}.ik-hero,.ik-hero[data-module="Resumen"]{min-height:0;}.ik-kpi-value{font-size:27px;}[data-testid="stMain"] .ik-hero p{max-width:100%;}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important;}}
 
+
+/* Sidebar: native radio groups reserve their own label and option geometry. */
+[data-testid="stSidebar"] {background:linear-gradient(164deg,#14283f,#1c3b54 64%,#152d43)!important; border:0; box-shadow:4px 0 24px #142b460b;}
+[data-testid="stSidebar"] [data-testid="stSidebarContent"] {padding-top:.25rem;}
+[data-testid="stSidebar"] [data-testid="stVerticalBlock"] {gap:.65rem!important;}
+[data-testid="stSidebar"] [data-testid="stRadio"] {margin:0!important;padding:7px 0 3px!important;display:flex!important;flex-direction:column!important;gap:8px!important;min-width:0;}
+[data-testid="stSidebar"] [data-testid="stRadio"] [data-testid="stWidgetLabel"] {display:block!important;position:static!important;min-height:21px!important;height:auto!important;margin:0 0 3px!important;padding:0 9px!important;overflow:visible!important;}
+[data-testid="stSidebar"] [data-testid="stRadio"] [data-testid="stWidgetLabel"] p {font-size:11px!important;letter-spacing:.14em;font-weight:720;color:#b9d0e0!important;line-height:20px!important;margin:0!important;}
+[data-testid="stSidebar"] [role="radiogroup"] {display:flex!important;flex-direction:column!important;align-items:stretch!important;gap:4px!important;margin:0!important;padding:0!important;}
+[data-testid="stSidebar"] [role="radiogroup"] label {box-sizing:border-box;position:relative!important;display:flex!important;align-items:center!important;min-height:37px!important;height:auto!important;margin:0!important;padding:8px 12px!important;border:0!important;border-radius:10px!important;background:transparent!important;color:#e3edf5!important;transform:none!important;transition:background .16s ease;cursor:pointer;}
+[data-testid="stSidebar"] [role="radiogroup"] label p {color:inherit!important;font-size:14px!important;line-height:1.4!important;font-weight:550;margin:0!important;white-space:normal;}
+[data-testid="stSidebar"] [role="radiogroup"] label > div:first-child:not(:last-child) {flex-shrink:0;}
+[data-testid="stSidebar"] [role="radiogroup"] label:has(input:checked) {background:linear-gradient(100deg,#326081,#326d7e)!important;color:#fff!important;box-shadow:inset 3px 0 #a6d8d7!important;}
+[data-testid="stSidebar"] [role="radiogroup"] label:hover {background:#ffffff12!important;}
+[data-testid="stSidebar"] [role="radiogroup"] label:has(input:checked):hover {background:#326d7e!important;}
+[data-testid="stSidebar"] [role="radiogroup"] label:focus-within {outline:2px solid #9fcfd2;outline-offset:-2px;}
+[data-testid="stSidebar"] :is(p,label,h1,h2,h3) {color:#e8eff5!important;}
+[data-testid="stSidebar"] [data-testid="stCaptionContainer"] p {color:#c4d5e2!important;font-size:12px!important;line-height:1.5;}
+[data-testid="stSidebar"] [data-baseweb="select"] > div {background:#edf4f7!important;border:1px solid #b8cedd!important;color:#142b46!important;border-radius:11px!important;min-height:40px;}
+[data-testid="stSidebar"] [data-baseweb="select"] :is(input,span,div,p) {color:#142b46!important;}
+[data-testid="stSidebar"] [data-baseweb="select"] svg {fill:#466781!important;color:#466781!important;}
+[data-testid="stSidebar"] hr {border-color:#35536b!important;margin:8px 0!important;}
+[data-testid="stMain"] button:focus-visible {outline:2px solid #287f88!important;outline-offset:3px;}
+@media(prefers-reduced-motion:reduce){[data-testid="stSidebar"] *{transition:none!important;}}
 </style>
 """
 
@@ -386,7 +403,21 @@ def frame(value):
 
 def flatten(value):
     df = frame(value)
+    if "product" in df.columns:
+        for key in ("id", "name", "category", "description", "attributes"):
+            if key not in df:
+                df[key] = df["product"].map(lambda x: x.get(key) if isinstance(x, dict) else getattr(x, key, None))
+        df = df.drop(columns="product")
     if "attributes" in df.columns:
+        def decode(value):
+            if isinstance(value, dict): return value
+            if isinstance(value, str):
+                try:
+                    parsed = json.loads(value)
+                    return parsed if isinstance(parsed, dict) else {}
+                except (ValueError, TypeError): return {}
+            return {}
+        df["attributes"] = df["attributes"].map(decode)
         for key in ("unit_cost", "minimum_stock", "lead_time_days", "reason", "unit_price"):
             extra = df["attributes"].map(lambda x: x.get(key) if isinstance(x, dict) else None)
             if key not in df:
@@ -397,6 +428,8 @@ def flatten(value):
 
 
 def show_table(value, preferred=None, *, key=None, height=None):
+    if isinstance(value,pd.DataFrame) and value.attrs.get("ik_sample"):
+        st.caption("Datos de prueba")
     if value is MISSING:
         return
     df=frame(value)
@@ -443,20 +476,26 @@ def show_table(value, preferred=None, *, key=None, height=None):
 
 def safe(fn, *args, allow_none=False, quiet=False, **kwargs):
     try:
-        result = fn(*args, **kwargs)
+        result=fn(*args,**kwargs)
         if result is None and not allow_none:
-            if not quiet:
-                st.info("Esta función de InventoryKit todavía no está disponible.")
-            return MISSING
+            raise NotImplementedError("La operación no devolvió un resultado")
         return result
-    except NotImplementedError:
-        if not quiet:
-            st.info("Esta función de InventoryKit todavía no está implementada.")
     except Exception as error:
+        LOG.warning("%s: %s",getattr(fn,"__name__",type(fn).__name__),error,exc_info=True)
         if not quiet:
-            st.warning(f"{type(error).__name__}: {error}")
-    return MISSING
+            if isinstance(error,NotImplementedError): st.info("Esta operación todavía no está disponible en InventoryKit.")
+            elif isinstance(error,(ValueError,LookupError)): st.warning(str(error))
+            else: st.warning("No se pudo completar la operación con InventoryKit. El detalle quedó en la terminal.")
+        return MISSING
 
+
+def unavailable(error):
+    message=str(error).lower()
+    return (isinstance(error,NotImplementedError) or
+            isinstance(error,sqlite3.OperationalError) and "no such column" in message or
+            isinstance(error,AttributeError) and any(x in message for x in ("_data", "attribute 'find'", "attribute 'find_events'")) or
+            isinstance(error,TypeError) and "nonetype" in message or
+            isinstance(error,RuntimeError) and any(t in message for t in ("no se pudieron obtener", "no hay una instancia", "pendiente", "no disponible")))
 
 def numeric(value, currency=False):
     if value is MISSING or value is None or pd.isna(value):
@@ -491,18 +530,9 @@ def hero_art(page):
 
 def hero(page,description,demo):
     group=next((g.title() for g,pages in PAGES.items() if page in pages),"Inventario")
-    tag='<span class="ik-tag ik-demo"><i class="ik-dot"></i> DEMO · DATOS SIMULADOS</span>' if demo else '<span class="ik-tag"><i class="ik-dot"></i> DATOS REALES</span>'
+    tag='<span class="ik-tag ik-demo"><i class="ik-dot"></i> DEMOSTRACIÓN</span>' if demo else '<span class="ik-tag"><i class="ik-dot"></i> INVENTARIO REAL</span>'
     eyebrow=f'Ferretería &nbsp; / &nbsp; {escape(group)} &nbsp; / &nbsp; {escape(page)}'
-    st.markdown(
-        f'<div class="ik-topline"><span>{eyebrow}</span>{tag}</div>'
-        f'<div class="ik-hero" data-module="{escape(page)}"><h1>{escape(page)}</h1><p>{escape(description)}</p>{hero_art(page)}</div>',
-        unsafe_allow_html=True,
-    )
-    pending=st.session_state.get("ik_pending",[])
-    if demo and pending:
-        with st.expander("Vista de prueba · funciones pendientes en InventoryKit"):
-            st.caption(", ".join(pending))
-
+    st.markdown(f'<div class="ik-topline"><span>{eyebrow}</span>{tag}</div><div class="ik-hero" data-module="{escape(page)}"><h1>{escape(page)}</h1><p>{escape(description)}</p>{hero_art(page)}</div>',unsafe_allow_html=True)
 
 def tint(color, fraction):
     """Lighten a presentation color without changing the data encoding."""
@@ -510,7 +540,26 @@ def tint(color, fraction):
     return "#" + "".join(f"{round(v+(255-v)*fraction):02x}" for v in rgb)
 
 
+def render_vega(data,spec):
+    # Distinct widget IDs even when two charts have identical specs and data.
+    n=st.session_state.get("ik_chart_index",0)
+    st.session_state.ik_chart_index=n+1
+    kwargs=dict(use_container_width=True,theme=None)
+    try:
+        if "key" in inspect.signature(st.vega_lite_chart).parameters:
+            kwargs["key"]=f"ik_chart_{st.session_state.get('ik_nav','page')}_{n}"
+        else:
+            spec=deepcopy(spec);spec["usermeta"]={"inventorykit_chart":f"{st.session_state.get('ik_nav','page')}_{n}"}
+        st.vega_lite_chart(data,spec,**kwargs)
+    except Exception as error:
+        LOG.warning("Gráfico no disponible: %s",error,exc_info=True)
+        st.caption("Visualización no disponible; se conserva el detalle de los datos.")
+        show_table(data)
+
+
 def chart(df,x,y,kind="bar",color=BLUE,x_label=None,y_label=None,height=242):
+    if isinstance(df,pd.DataFrame) and df.attrs.get("ik_sample"):
+        st.caption("Datos de prueba")
     if not isinstance(df,pd.DataFrame) or df.empty or x not in df or y not in df:
         st.markdown('<div class="ik-empty">Sin datos suficientes para este gráfico.</div>',unsafe_allow_html=True); return
     plot=df[[x,y]].copy()
@@ -581,7 +630,7 @@ def chart(df,x,y,kind="bar",color=BLUE,x_label=None,y_label=None,height=242):
             "x":{"field":"_period_label","type":"nominal","title":None,"sort":plot["_period_label"].tolist(),"axis":{"labelAngle":0,"grid":False,"labelOverlap":"greedy"}},
             "y":{"field":y,"type":"quantitative","title":ylabel,"axis":{"tickCount":4,"grid":True}}
         })
-    st.vega_lite_chart(plot,spec,use_container_width=True,theme=None)
+    render_vega(plot,spec)
     if kind=="donut":
         cmap=dict(zip(domain,palette)); total=plot[y].sum()
         legend=''.join(f'<span><i style="background:{cmap.get(v,BLUE)}"></i>{escape(str(v))} <b>{float(n)/total:.0%}</b></span>' for v,n in zip(plot[x],plot[y]))
@@ -763,6 +812,94 @@ class DemoInventory:
             raise
 
 
+class DemoSession:
+    """Synthetic historical scenario; validate supported writes with the public library in memory."""
+    schema_version=2
+    def __init__(self):
+        self.model=DemoInventory()
+        self.last_verified=False
+
+    def __getattr__(self,name):
+        if name.startswith("__") or name=="model": raise AttributeError(name)
+        return getattr(object.__getattribute__(self,"model"),name)
+
+    @staticmethod
+    def _record(value):
+        if isinstance(value,dict): return value
+        return vars(value)
+
+    def _seed(self,inv):
+        for row in self.model.catalog(True):
+            inv.add_one(row["id"],row["name"],category=row.get("category"),description=row.get("description"),attributes=deepcopy(row.get("attributes",{})))
+            if row["stock"]>0: inv.receive_one(row["id"],int(row["stock"]))
+            if not row["active"]: inv.delete_one(row["id"])
+
+    def _verify(self,inv,expected,ids):
+        from inventorykit import ProductNotFoundError
+        for pid in ids:
+            row=expected.products[pid]
+            if not row["active"]:
+                try: inv.get_one(pid)
+                except ProductNotFoundError: continue
+                raise RuntimeError("La baja no fue confirmada por la biblioteca")
+            real=self._record(inv.get_one(pid))
+            for field in ("id","name","category","description","attributes"):
+                if real.get(field)!=row.get(field): raise RuntimeError(f"Diferencia en {field}")
+            if inv.stock(pid)!=expected.stock(pid): raise RuntimeError("El saldo no coincide")
+
+    def _write(self,method,*args,**kwargs):
+        candidate=deepcopy(self.model)
+        result=getattr(candidate,method)(*args,**kwargs)
+        self.last_verified=False
+        try:
+            from inventorykit import Inventory,Filter
+            with Inventory(":memory:") as inv:
+                self._seed(inv)
+                if method=="update":
+                    real=inv.update_one(Filter({"id":args[0]}),{"$set":args[1]})
+                elif method=="batch":
+                    action,items=args
+                    real=getattr(inv,action)(deepcopy(items))
+                    if not isinstance(real,list) or len(real)!=len(items): raise NotImplementedError("Lote incompleto")
+                else:
+                    fn=getattr(inv,method)
+                    call_kwargs=deepcopy(kwargs)
+                    if method in ("receive_one","remove_one") and "attributes" not in inspect.signature(fn).parameters:
+                        if call_kwargs.get("attributes"): raise NotImplementedError("Atributos de eventos pendientes")
+                        call_kwargs.pop("attributes",None)
+                    real=fn(*args,**call_kwargs)
+                changed={pid for pid,row in candidate.products.items() if self.model.products.get(pid)!=row or pid not in self.model.products or self.model.stock(pid)!=candidate.stock(pid)}
+                if method=="batch" and args[0]=="get_many": changed=set(args[1])
+                self._verify(inv,candidate,changed)
+                if method in ("receive_one","remove_one") and kwargs.get("attributes"):
+                    if self._record(real).get("attributes")!=kwargs["attributes"]: raise RuntimeError("Atributos de evento no persistidos")
+                if method=="batch" and args[0] in ("receive_many","remove_many"):
+                    for actual,item in zip(real,args[1]):
+                        if item.get("attributes") and self._record(actual).get("attributes")!=item["attributes"]: raise RuntimeError("Atributos de lote no persistidos")
+                if method=="update" and real!=1: raise RuntimeError("Actualización no confirmada")
+                if method=="batch" and args[0]=="get_many":
+                    if [self._record(item).get("id") for item in real]!=list(args[1]): raise RuntimeError("Orden de consulta distinto")
+                if method in ("receive_one","remove_one","delete_one") and real is None: raise NotImplementedError("Evento no devuelto")
+                if method=="adjust_stock" and result is not None and real is None: raise NotImplementedError("Ajuste no confirmado")
+                self.last_verified=True
+        except Exception as error:
+            LOG.info("Demostración: %s se conserva como simulación: %s",method,error)
+        self.model=candidate
+        return result
+
+    def add_one(self,pid,name,*,category=None,description=None,attributes=None):
+        return self._write("add_one",pid,name,category=category,description=description,attributes=attributes)
+    def receive_one(self,pid,quantity,*,attributes=None):
+        return self._write("receive_one",pid,quantity,attributes=attributes)
+    def remove_one(self,pid,quantity,*,attributes=None):
+        return self._write("remove_one",pid,quantity,attributes=attributes)
+    def delete_one(self,pid): return self._write("delete_one",pid)
+    def adjust_stock(self,pid,actual): return self._write("adjust_stock",pid,actual)
+    def set_minimum_stock(self,pid,quantity): return self._write("set_minimum_stock",pid,quantity)
+    def update(self,pid,changes): return self._write("update",pid,changes)
+    def batch(self,action,values): return self._write("batch",action,values)
+
+
 class DemoStatistics:
     def __init__(self, inventory):
         self.inventory=inventory
@@ -875,23 +1012,78 @@ class DemoStatistics:
 
 
 class Backend:
-    def __init__(self, inventory, demo):
+    def __init__(self, inventory, demo, *, sample_allowed=True):
         self.inventory=inventory
         self.demo=demo
+        self.sample_allowed=sample_allowed
+        self._notices=set()
+        self._product_cache={}
+        self._event_cache=None
+        self.partial_events=False
+        self.active_only=False
+
+    def notice(self,message):
+        if message not in self._notices:
+            self._notices.add(message)
+            LOG.info(message)
 
     def products(self,include_inactive=False):
-        return self.inventory.catalog(include_inactive) if self.demo else self.inventory.find(include_inactive=include_inactive)
+        if self.demo: return self.inventory.catalog(include_inactive)
+        if include_inactive in self._product_cache: return deepcopy(self._product_cache[include_inactive])
+        try:
+            rows=self.inventory.find(include_inactive=include_inactive)
+            if not isinstance(rows,list): raise NotImplementedError("find() no devolvió una lista")
+            # The current storage ignores include_inactive; do not claim the list includes inactive records.
+            if include_inactive and not any(isinstance(r,dict) and r.get("active") in (False,0) for r in rows):
+                self.notice("El motor puede omitir productos inactivos; la vista solo confirma los registros devueltos.")
+            if any(not isinstance(row,dict) or "id" not in row or "stock" not in row for row in rows): raise NotImplementedError("Contrato de catálogo incompleto")
+            result=flatten(rows).to_dict("records")
+        except Exception as exc:
+            if not unavailable(exc) or not callable(getattr(self.inventory,"list_products",None)): raise
+            # Public v1 API is available in the current repo. No direct SQL, no sample rows.
+            self.active_only=True
+            products=self.inventory.list_products()
+            if not isinstance(products,list): raise RuntimeError("El catálogo alternativo tampoco devolvió una lista") from exc
+            result=[]
+            for product in products:
+                row=dict(product) if isinstance(product,dict) else vars(product).copy()
+                row["active"]=True
+                row["stock"]=self.inventory.stock(row["id"])
+                result.append(row)
+            self.notice("Catálogo SQLite real mediante list_products() y stock(); find() pendiente. Solo referencias activas." if include_inactive else "Catálogo SQLite real mediante la API compatible (list_products y stock).")
+        self._product_cache[include_inactive]=deepcopy(result)
+        return result
 
     def events(self,limit=None):
         if self.demo:
             return sorted(self.inventory.events,key=lambda e:(e["timestamp"],e["id"]),reverse=True)[:limit]
+        if self._event_cache is not None: return deepcopy(self._event_cache[:limit])
         from inventorykit import Sort
-        return self.inventory.find_events(sort=Sort({"id":-1}),limit=limit)
+        try:
+            rows=self.inventory.find_events(sort=Sort({"id":-1}))
+            if not isinstance(rows,list) or any(not isinstance(row,dict) or not {"id","product_id","type","quantity","timestamp"}.issubset(row) for row in rows): raise NotImplementedError("Contrato de eventos incompleto")
+            self._event_cache=deepcopy(rows)
+            return rows[:limit]
+        except Exception as error:
+            if not unavailable(error): raise
+            self.partial_events=True
+            # history is public and works independently of the unfinished global event query.
+            rows=[]
+            for product in self.products():
+                history=self.inventory.history(product["id"])
+                if not isinstance(history,list): raise RuntimeError("history() no devolvió una lista")
+                rows.extend(dict(e) if isinstance(e,dict) else vars(e).copy() for e in history)
+            rows.sort(key=lambda e:(str(e.get("timestamp","")),e.get("id",0)),reverse=True)
+            self.notice("Actividad real recuperada con history(); no incluye productos desactivados mientras find_events esté pendiente.")
+            self._event_cache=deepcopy(rows)
+            return rows[:limit]
 
     def update(self,pid,changes):
         if self.demo: return self.inventory.update(pid,changes)
         from inventorykit import Filter
-        return self.inventory.update_one(Filter({"id":pid}),{"$set":changes})
+        result=self.inventory.update_one(Filter({"id":pid}),{"$set":changes})
+        self._product_cache.clear(); self._event_cache=None
+        return result
 
     def movement(self,kind,pid,qty,attrs):
         fn=self.inventory.receive_one if kind=="Entrada" else self.inventory.remove_one
@@ -908,7 +1100,43 @@ class Backend:
         from inventorykit import InventoryData, InventoryStatistics
         source=InventoryData.from_inventory(self.inventory) if data is None else data
         if source is None: raise NotImplementedError("InventoryData aún no devuelve una fuente de datos.")
+        if method_pending(InventoryStatistics,"__init__"): raise NotImplementedError("Inicialización de estadísticas pendiente")
         return InventoryStatistics(source)
+
+
+class HybridStatistics:
+    """Real calls first. Only failed/unimplemented results may use a clearly labelled, isolated sample."""
+    def __init__(self,backend,external=None):
+        self.backend=backend
+        self.external=external
+        self.real=None
+        self.sample=None
+        self.init_error=None
+        try: self.real=backend.statistics(external)
+        except Exception as error: self.init_error=error
+
+    def __getattr__(self,name):
+        if name.startswith("_"): raise AttributeError(name)
+        def run(*args):
+            try:
+                if self.real is None: raise self.init_error or NotImplementedError("Motor estadístico no disponible")
+                if method_pending(type(self.real),name): raise NotImplementedError(f"{name} pendiente")
+                result=getattr(self.real,name)(*args)
+                if not isinstance(result,pd.DataFrame): raise NotImplementedError("El método no devuelve un DataFrame")
+                return result
+            except Exception as exc:
+                if self.external is not None or not self.backend.sample_allowed or not unavailable(exc): raise
+                LOG.info("Análisis de muestra %s: %s",name,exc)
+                if self.sample is None: self.sample=DemoStatistics(demo_backend().inventory)
+                result=getattr(self.sample,name)(*args)
+                result.attrs["ik_sample"]=True
+                result.attrs["ik_error"]=f"{type(exc).__name__}: {exc}"
+                return result
+        return run
+
+
+def is_sample(result):
+    return isinstance(result,pd.DataFrame) and result.attrs.get("ik_sample",False)
 
 
 def date_range(key):
@@ -923,7 +1151,11 @@ def date_range(key):
 
 def call_stats(stats,name,*args):
     if stats is MISSING: return MISSING
-    result=safe(getattr(stats,name),*args)
+    fn=getattr(stats,name,None)
+    if not callable(fn):
+        st.caption(f"{name} todavía no está disponible en el motor.")
+        return MISSING
+    result=safe(fn,*args)
     if result is not MISSING and not isinstance(result,pd.DataFrame):
         st.warning(f"{name} no devolvió un DataFrame.")
         return MISSING
@@ -942,7 +1174,7 @@ def stat_panel(stats,name,args,title,x=None,y=None,kind="bar",color=BLUE):
             show_table(result)
 
 
-def choose_product(backend,key):
+def choose_product(backend,key,allow_manual=False):
     result=safe(backend.products,quiet=True)
     df=frame(result)
     options={str(row.id):str(row.get("name",row.id)) for _,row in df.iterrows()} if "id" in df else {}
@@ -950,7 +1182,11 @@ def choose_product(backend,key):
         ids=list(options)
         if backend.demo and "stock" in df:
             ids=sorted(ids,key=lambda p: (not bool((df.loc[df.id.astype(str)==p,"stock"]>0).any()),p))
-        return st.selectbox("Producto",ids,format_func=lambda p:f"{p} · {options[p]}",key=key)
+        if allow_manual:
+            ids=[*ids,None]
+        selected=st.selectbox("Producto",ids,format_func=lambda p:f"{p} · {options[p]}" if p is not None else "Ingresar otro código",key=key)
+        if selected is None and allow_manual: return st.text_input("Código del producto",key=f"{key}_manual").strip()
+        return selected
     return st.text_input("Código del producto",key=key)
 
 
@@ -963,16 +1199,19 @@ def render_overview(backend):
     low=p[stock<minimum] if known else pd.DataFrame()
     if not backend.demo:
         alerts=safe(backend.inventory.low_stock,quiet=True)
-        known=alerts is not MISSING
-        low=catalog_view(flatten(alerts)) if known else pd.DataFrame()
-    pcount=len(p) if backend.demo or raw is not MISSING else MISSING
-    stats=safe(backend.statistics,quiet=True)
+        if not known and alerts is not MISSING:
+            fallback_low=catalog_view(flatten(alerts))
+            if {"stock","minimum_stock"}.issubset(fallback_low): low=fallback_low[pd.to_numeric(fallback_low.stock,errors="coerce")<pd.to_numeric(fallback_low.minimum_stock,errors="coerce")]
+            known=True
+    pcount=len(p) if raw is not MISSING else MISSING
+    if raw is not MISSING and not pcount: known=True
+    stats=backend.statistics() if backend.demo else HybridStatistics(backend)
     value=MISSING
     if stats is not MISSING:
         val=safe(stats.inventory_value,quiet=True)
-        if isinstance(val,pd.DataFrame) and "inventory_value" in val and val.inventory_value.notna().all(): value=val.inventory_value.sum()
+        if isinstance(val,pd.DataFrame) and not is_sample(val) and "inventory_value" in val and val.inventory_value.notna().all(): value=val.inventory_value.sum()
     cards=st.columns(4)
-    for col,label,v,note,accent in zip(cards,["Productos activos","Valor del inventario","Unidades en stock","Bajo el mínimo"],[numeric(pcount),numeric(value,True),numeric(stock.sum() if "stock" in p and stock.notna().all() else MISSING),numeric(len(low) if known else MISSING)],["Referencias activas","Valorizado al costo","Existencias actuales",f"{int((stock==0).sum())} productos agotados" if "stock" in p else "Sin datos de stock"],[BLUE,TEAL,BLUE,AMBER]):
+    for col,label,v,note,accent in zip(cards,["Productos activos","Valor del inventario","Unidades en stock","Bajo el mínimo"],[numeric(pcount),numeric(value,True),numeric(stock.sum() if raw is not MISSING and (p.empty or "stock" in p and stock.notna().all()) else MISSING),numeric(len(low) if known else MISSING)],["Referencias activas","Valorizado al costo","Existencias actuales",f"{int((stock==0).sum())} productos agotados" if "stock" in p else "Sin datos de stock"],[BLUE,TEAL,BLUE,AMBER]):
         with col: kpi(label,v,note,accent)
     a,b,c=st.columns(3)
     if a.button("+ Nuevo producto",type="primary",use_container_width=True): st.session_state.product_section="Registrar"; navigate("Productos")
@@ -995,20 +1234,31 @@ def render_overview(backend):
     with left:
         with st.container(border=True):
             heading("Requieren atención","Productos con existencias por debajo del mínimo")
-            show_table(low.sort_values("stock") if not low.empty else low,["name","stock","minimum_stock","Estado"],height=280)
+            show_table(low.sort_values("stock") if "stock" in low and not low.empty else low,["name","stock","minimum_stock","Estado"],height=280)
             if st.button("Ver ajustes y alertas",use_container_width=True): navigate("Ajustes y alertas")
     with right:
         with st.container(border=True):
-            heading("Actividad reciente","Últimos eventos registrados")
+            heading("Actividad reciente","Últimos eventos de referencias activas" if backend.partial_events else "Últimos eventos registrados")
             show_table(e.head(7),["timestamp","product_id","type","quantity","reason"],height=280)
             if st.button("Ver historial",use_container_width=True): navigate("Historial")
     with st.container(border=True):
         heading("Distribución de existencias","Unidades disponibles por categoría")
-        if {"category","stock"}.issubset(p.columns): chart(p.groupby("category",dropna=False,as_index=False).stock.sum(),"category","stock",height=200)
+        if {"category","stock"}.issubset(p.columns):
+            groups=p.assign(category=p.category.fillna("Sin categoría")).groupby("category",as_index=False).stock.sum(min_count=1)
+            chart(groups,"category","stock",height=200)
 
 
 def render_products(backend):
     hero("Productos","Catálogo, existencias, atributos y operaciones por lote.",backend.demo)
+    added=st.session_state.pop("ik_added_product",None)
+    if added:
+        st.session_state.product_section="Catálogo"
+        st.session_state.catalog_search=added[0]
+        st.session_state.catalog_cat="Todas"
+        st.session_state.catalog_status="Todos"
+        st.session_state.catalog_inactive=False
+        st.session_state.catalog_page=1
+        st.success(added[1])
     options=["Catálogo","Registrar","Editar / desactivar","Operaciones múltiples"]
     if st.session_state.get("product_section") not in options: st.session_state.product_section="Catálogo"
     section=st.radio("Vista del catálogo",options,key="product_section",horizontal=True,label_visibility="collapsed")
@@ -1016,11 +1266,12 @@ def render_products(backend):
         with st.container(border=True):
             a,b,c=st.columns([1.7,1,1]); search=a.text_input("Buscar",placeholder="Nombre o código…",key="catalog_search"); inactive=st.checkbox("Incluir productos desactivados",key="catalog_inactive")
             df=catalog_view(flatten(safe(backend.products,inactive)),backend.demo)
+            if inactive and backend.active_only: st.caption("En esta versión, el catálogo alternativo solo devuelve productos activos.")
             if not backend.demo and not inactive and "id" in df:
                 engine=safe(backend.statistics,quiet=True)
                 if engine is not MISSING:
                     values=safe(engine.inventory_value,quiet=True)
-                    if isinstance(values,pd.DataFrame) and {"product_id","inventory_value"}.issubset(values.columns):
+                    if isinstance(values,pd.DataFrame) and {"product_id","inventory_value"}.issubset(values.columns) and values.product_id.is_unique:
                         df=df.merge(values[["product_id","inventory_value"]].rename(columns={"product_id":"id"}),on="id",how="left",validate="one_to_one")
             cats=sorted(df.category.dropna().astype(str).unique()) if "category" in df else []
             cat=b.selectbox("Categoría",["Todas",*cats],key="catalog_cat")
@@ -1033,6 +1284,8 @@ def render_products(backend):
             if cat!="Todas" and "category" in df: df=df[df.category==cat]
             if status!="Todos" and "Estado" in df: df=df[df.Estado==status]
             a,b=st.columns([2,1]); a.caption(f"{len(df)} referencias en esta vista")
+            if df.empty and not backend.demo and not search and cat=="Todas" and status=="Todos":
+                st.caption("El inventario está vacío. Registrá un producto o elegí Demostración para recorrer un catálogo preparado.")
             order=b.selectbox("Orden",["Nombre","Código","Stock menor"]+(["Mayor valor"] if "inventory_value" in df else []))
             field={"Nombre":"name","Código":"id","Stock menor":"stock","Mayor valor":"inventory_value"}[order]
             if field in df: df=df.sort_values(field,ascending=order!="Mayor valor",na_position="last")
@@ -1058,7 +1311,18 @@ def render_products(backend):
                     if not isinstance(attrs,dict): raise ValueError("Los atributos deben ser un objeto JSON.")
                     attrs.update(minimum_stock=int(minimum),lead_time_days=int(lead))
                     if use_cost: attrs["unit_cost"]=float(cost)
-                    if safe(backend.inventory.add_one,pid.strip(),name.strip(),category=category.strip() or None,description=description.strip() or None,attributes=attrs) is not MISSING: st.success("Producto registrado. Ya está disponible en el catálogo.")
+                    code=pid.strip()
+                    created=safe(backend.inventory.add_one,code,name.strip(),category=category.strip() or None,description=description.strip() or None,attributes=attrs)
+                    if created is not MISSING:
+                        confirmed=safe(backend.inventory.get_one,code,quiet=True)
+                        if confirmed is MISSING or flatten(confirmed).empty or str(flatten(confirmed).iloc[0].get("id"))!=code:
+                            st.warning("El alta respondió, pero no se pudo confirmar por consulta. No repitas el alta sin revisar el catálogo.")
+                        else:
+                            note="Producto registrado correctamente."
+                            if backend.demo:
+                                note="Producto de demostración registrado"+(" · alta validada con InventoryKit." if getattr(backend.inventory,"last_verified",False) else " · operación simulada.")
+                            st.session_state.ik_added_product=(code,note)
+                            st.rerun()
                 except Exception as ex: st.warning(str(ex))
         return
     if section=="Editar / desactivar":
@@ -1118,12 +1382,12 @@ def render_movements(backend):
             current=safe(backend.inventory.stock,pid,quiet=True) if pid else MISSING
             qty=st.number_input("Cantidad",min_value=1,step=1,key="move_qty")
             options=["Sin especificar","Compra","Devolución","Otro"] if kind=="Entrada" else ["Sin especificar","Venta","Pérdida","Devolución","Otro"]
-            reason=st.selectbox("Motivo",options,key=f"move_reason_{kind}")
-            price=st.number_input("Precio unitario de venta ($)",min_value=0.0,step=1.0) if reason=="Venta" else None
             move_fn=backend.inventory.receive_one if kind=="Entrada" else backend.inventory.remove_one
             attrs_supported="attributes" in inspect.signature(move_fn).parameters
-            metadata_pending=not attrs_supported and reason!="Sin especificar"
-            if metadata_pending: st.info("Esta versión del motor todavía no registra motivos ni precios. Usá un movimiento básico o elegí Demostración.")
+            if not attrs_supported: options=["Sin especificar"]
+            reason=st.selectbox("Motivo",options,key=f"move_reason_{kind}")
+            price=st.number_input("Precio unitario de venta ($)",min_value=0.0,step=1.0) if reason=="Venta" else None
+            metadata_pending=False
             delta=int(qty)*(1 if kind=="Entrada" else -1)
             after=current+delta if current is not MISSING else MISSING
             a,b=st.columns(2)
@@ -1138,8 +1402,8 @@ def render_movements(backend):
                 if safe(backend.movement,kind,pid,int(qty),attrs) is not MISSING: st.session_state.ik_notice="Movimiento registrado correctamente.";st.rerun()
     with right:
         with st.container(border=True):
-            heading("Actividad reciente","Últimos 100 eventos · registro cronológico")
             d=flatten(safe(backend.events,100))
+            heading("Actividad reciente","Referencias activas · últimos 100 eventos" if backend.partial_events else "Últimos 100 eventos · registro cronológico")
             if "type" in d: d=d[d.type.isin(SIGNS)]
             a,b=st.columns(2); selection=a.selectbox("Movimiento",["Todos",*SIGNS],format_func=lambda t:MOVEMENT_LABELS.get(t,t)); only=b.checkbox("Solo producto seleccionado")
             if selection!="Todos" and "type" in d: d=d[d.type==selection]
@@ -1151,7 +1415,7 @@ def render_movements(backend):
 def render_history(backend):
     hero("Historial","Trazabilidad del inventario y consulta de existencias a una fecha determinada.",backend.demo)
     with st.container(border=True):
-        pid=choose_product(backend,"history_pid")
+        pid=choose_product(backend,"history_pid",allow_manual=True)
         if not pid: return
         current=safe(backend.inventory.stock,pid,quiet=True)
         a,b=st.columns([1,2])
@@ -1167,7 +1431,7 @@ def render_history(backend):
     history=safe(backend.inventory.history,pid)
     df=flatten(history)
     if {"timestamp","type","quantity"}.issubset(df.columns):
-        d=df.copy();d["timestamp"]=pd.to_datetime(d.timestamp,utc=True,format="mixed");d=d.sort_values(["timestamp","id"] if "id" in d else ["timestamp"])
+        d=df.copy();d["timestamp"]=pd.to_datetime(d.timestamp,utc=True,format="mixed",errors="coerce");d=d.sort_values(["timestamp","id"] if "id" in d else ["timestamp"])
         if backend.demo:
             d["stock"]=(pd.to_numeric(d.quantity,errors="coerce")*d.type.map(SIGNS).fillna(0)).cumsum()
             with st.container(border=True):
@@ -1177,14 +1441,19 @@ def render_history(backend):
             with st.container(border=True):
                 heading("Evolución del producto","Existencias históricas devueltas por InventoryKit")
                 stats=safe(backend.statistics,quiet=True)
-                if stats is not MISSING and not d.empty:
-                    series=call_stats(stats,"stock_evolution",str(d.timestamp.min().date()),str(date.today()))
+                series=MISSING
+                if stats is not MISSING and not d.empty and d.timestamp.notna().any():
+                    fn=getattr(stats,"stock_evolution",None)
+                    if callable(fn): series=safe(fn,str(d.timestamp.min().date()),str(date.today()),quiet=True)
                     if isinstance(series,pd.DataFrame) and "product_id" in series:
                         series=series[series.product_id==pid]
-                    if isinstance(series,pd.DataFrame):
-                        axis=next((k for k in ("timestamp","date","period") if k in series),"timestamp")
-                        chart(series,axis,"stock","line",TEAL,height=220)
-                else: st.caption("La evolución histórica requiere InventoryStatistics.")
+                if isinstance(series,pd.DataFrame) and not series.empty:
+                    axis=next((k for k in ("timestamp","date","period") if k in series),"timestamp")
+                    chart(series,axis,"stock","line",TEAL,height=220)
+                else:
+                    st.caption("La curva de stock histórico está pendiente. Se muestran las cantidades de los eventos reales, sin estimar el saldo.")
+                    movements=d[d.type.isin(SIGNS)].copy()
+                    if not movements.empty: chart(movements,"timestamp","quantity",color=TEAL,height=220)
         df=d.sort_values("timestamp",ascending=False)
     with st.container(border=True):
         heading("Registro de actividad","Cada movimiento conserva su fecha y cantidad original")
@@ -1225,7 +1494,7 @@ def render_adjustments(backend):
                 if safe(backend.inventory.set_minimum_stock,pid,int(minimum)) is not MISSING: st.session_state.ik_notice="Mínimo actualizado.";st.rerun()
     with st.container(border=True):
         heading("Alertas de existencias","Productos agotados o por debajo del mínimo configurado")
-        alerts=p[status.isin(["Stock bajo","Sin stock"])] if backend.demo and "Estado" in p else catalog_view(flatten(safe(backend.inventory.low_stock))) if not backend.demo else pd.DataFrame()
+        alerts=p[status.isin(["Stock bajo","Sin stock"])] if "Estado" in p else catalog_view(flatten(safe(backend.inventory.low_stock))) if not backend.demo else pd.DataFrame()
         show_table(alerts,["id","name","category","stock","minimum_stock","Estado"])
 
 
@@ -1324,19 +1593,38 @@ def render_queries(backend):
         if st.button("Ejecutar consulta",type="primary",disabled=bool(errors)):
             try:
                 if backend.demo:
+                    try:
+                        from inventorykit import Filter,Projection,Sort
+                    except ImportError:
+                        pass
+                    else:
+                        if filters: Filter(filters)
+                        if projection: Projection(projection)
+                        if ordering: Sort(ordering)
                     rows=backend.products(inactive) if entity=="Productos" else backend.events();result=demo_query(rows,filters,projection,ordering,int(skip),int(limit))
                 else:
                     from inventorykit import Filter,Projection,Sort
                     args=dict(filter=Filter(filters) if filters else None,projection=Projection(projection) if projection else None,sort=Sort(ordering) if ordering else None,limit=int(limit),skip=int(skip))
                     if entity=="Productos": args["include_inactive"]=inactive
-                    result=safe(backend.inventory.find if entity=="Productos" else backend.inventory.find_events,**args)
-                if result is not MISSING: st.session_state.ik_query_result=(backend.demo,entity,result)
+                    fn=backend.inventory.find if entity=="Productos" else backend.inventory.find_events
+                    query_source="Consulta ejecutada por InventoryKit"
+                    try:
+                        result=fn(**args)
+                        if not isinstance(result,list): raise NotImplementedError("La consulta no devolvió una lista")
+                    except Exception as error:
+                        if not backend.sample_allowed or not unavailable(error): raise
+                        sample=demo_backend()
+                        rows=sample.products(inactive) if entity=="Productos" else sample.events()
+                        result=demo_query(rows,filters,projection,ordering,int(skip),int(limit))
+                        query_source="Datos de prueba · consulta real pendiente"
+                if result is not MISSING: st.session_state.ik_query_result=(backend.demo,entity,result,"DEMO · Datos simulados" if backend.demo else query_source)
                 else: st.session_state.pop("ik_query_result",None)
             except Exception as ex: st.warning(str(ex));st.session_state.pop("ik_query_result",None)
     saved=st.session_state.get("ik_query_result")
     if saved and saved[:2]==(backend.demo,entity):
         with st.container(border=True):
             heading("Resultado de la última consulta",f"{len(saved[2])} filas devueltas")
+            if len(saved)>3: st.caption(saved[3])
             show_table(saved[2])
 
 
@@ -1350,18 +1638,19 @@ def render_sales(backend,stats):
     top=call_stats(stats,"top_products",*dates,int(limit))
     unit=result.units_sold.sum() if isinstance(result,pd.DataFrame) and "units_sold" in result else MISSING
     sales=result.sales_count.sum() if isinstance(result,pd.DataFrame) and "sales_count" in result else MISSING
+    
     a,b,c=st.columns(3)
-    with a: kpi("Unidades vendidas",numeric(unit),"En el período",TEAL)
-    with b: kpi("Operaciones de venta",numeric(sales),"En el período",BLUE)
-    with c: kpi("Unidades por venta",f"{unit/sales:.1f}" if unit is not MISSING and sales is not MISSING and sales>0 else "—","Promedio del período",BLUE)
+    with a: kpi("Unidades vendidas",numeric(unit),"De prueba" if is_sample(result) else "En el período",TEAL)
+    with b: kpi("Operaciones de venta",numeric(sales),"De prueba" if is_sample(result) else "En el período",BLUE)
+    with c: kpi("Unidades por venta",f"{unit/sales:.1f}" if unit is not MISSING and sales is not MISSING and sales>0 else "—","De prueba" if is_sample(result) else "Promedio del período",BLUE)
     with st.container(border=True):
-        heading("Evolución de ventas","Unidades por período seleccionado")
+        heading("Evolución de ventas","Datos de prueba" if is_sample(result) else "Unidades por período seleccionado")
         chart(result,"period","units_sold","line",TEAL,height=290)
         with st.expander("Datos del período"): show_table(result)
     left,right=st.columns(2)
     with left:
         with st.container(border=True):
-            heading("Productos más vendidos","Ranking por volumen de unidades")
+            heading("Productos más vendidos","Datos de prueba" if is_sample(top) else "Ranking por volumen de unidades")
             chart(top,"name" if isinstance(top,pd.DataFrame) and "name" in top and top.name.notna().all() else "product_id","units_sold",color=BLUE,height=270)
             with st.expander("Datos del ranking"): show_table(top)
     with right: stat_panel(stats,"least_sold_products",(*dates,int(limit)),"Productos menos vendidos","product_id","units_sold",color=AMBER)
@@ -1400,10 +1689,10 @@ def render_abc(backend,stats):
     val=call_stats(stats,"inventory_value")
     total=val.inventory_value.sum() if isinstance(val,pd.DataFrame) and "inventory_value" in val and val.inventory_value.notna().all() else MISSING
     a,b=st.columns([1,2])
-    with a: kpi("Valor del inventario",numeric(total,True),"Costo de existencias actuales",TEAL)
+    with a: kpi("Valor del inventario",numeric(total,True),"Datos de prueba" if is_sample(val) else "Costo de existencias actuales",TEAL)
     with b: st.caption("La valorización se realiza a costo unitario. La clasificación ABC utiliza los ingresos de ventas del período; son métricas distintas.")
     with st.container(border=True):
-        heading("Valor por producto","Distribución del capital de inventario")
+        heading("Valor por producto","Datos de prueba" if is_sample(val) else "Distribución del capital de inventario")
         if isinstance(val,pd.DataFrame): chart(val.head(15),"name" if "name" in val and val.name.notna().all() else "product_id","inventory_value",color=TEAL,height=290)
         with st.expander("Detalle de valorización"): show_table(val)
     with st.container(border=True):
@@ -1417,23 +1706,23 @@ def render_abc(backend,stats):
         cols=st.columns(3)
         for col,group,color in zip(cols,"ABC",[BLUE,TEAL,AMBER]):
             subset=result[result.abc_class==group]
-            with col: kpi(f"Clase {group}",numeric(subset.revenue.sum(),True),f"{len(subset)} productos",color)
+            with col: kpi(f"Clase {group}",numeric(subset.revenue.sum(),True),f"{len(subset)} productos"+(" · Prueba" if is_sample(result) else ""),color)
         l,r=st.columns([1,1.6])
         with l:
             with st.container(border=True):
-                heading("Distribución ABC","Ingresos por clase")
-                groups=result.groupby("abc_class",as_index=False).revenue.sum()
+                heading("Distribución ABC","Datos de prueba" if is_sample(result) else "Ingresos por clase")
+                groups=result.groupby("abc_class",as_index=False).revenue.sum(); groups.attrs.update(result.attrs)
                 chart(groups,"abc_class","revenue","donut",height=260)
         with r:
             with st.container(border=True):
-                heading("Contribución acumulada","Pareto de ingresos por producto")
+                heading("Contribución acumulada","Datos de prueba" if is_sample(result) else "Pareto de ingresos por producto")
                 if "cumulative_percentage" in result and "product_id" in result:
                     d=result.copy(); d["cumulative_percentage"]=pd.to_numeric(d.cumulative_percentage,errors="coerce")
                     if d.cumulative_percentage.max()<=1: d["cumulative_percentage"]*=100
                     d["rank"]=range(1,len(d)+1)
                     x={"field":"rank","type":"ordinal","title":"Producto por orden de ingresos","axis":{"labelAngle":0}}
                     spec={"height":255,"padding":{"top":12,"left":8,"right":12,"bottom":12},"config":{"view":{"stroke":None},"axis":{"gridColor":"#e2eaf0","gridDash":[3,5],"labelColor":"#4c6478","titleColor":"#4c6478"}},"layer":[{"mark":{"type":"bar","cornerRadiusEnd":5},"encoding":{"x":x,"y":{"field":"revenue","type":"quantitative","title":"Ingresos ($)"},"color":{"field":"abc_class","scale":{"domain":["A","B","C"],"range":[BLUE,TEAL,AMBER]},"legend":None},"tooltip":[{"field":"product_id"},{"field":"revenue","format":",.2f"},{"field":"abc_class"}]}},{"mark":{"type":"line","color":"#946019","point":{"filled":True,"size":24},"strokeWidth":2.8,"strokeCap":"round","strokeJoin":"round"},"encoding":{"x":x,"y":{"field":"cumulative_percentage","type":"quantitative","title":"Acumulado (%)","scale":{"domain":[0,100]},"axis":{"orient":"right","grid":False}},"tooltip":[{"field":"cumulative_percentage","format":".1f"}]}}],"resolve":{"scale":{"y":"independent"}}}
-                    spec["background"]="#ffffff";spec["config"]["background"]="#ffffff";spec["config"]["axis"].update({"labelFontSize":12,"titleFontSize":12,"tickCount":4,"domain":False,"ticks":False,"labelPadding":8,"titlePadding":10,"gridOpacity":0.7});spec["layer"][0]["encoding"]["x"]["axis"]["grid"]=False;spec["layer"][1]["encoding"]["x"]["axis"]["grid"]=False;st.vega_lite_chart(d,spec,use_container_width=True,theme=None)
+                    spec["background"]="#ffffff";spec["config"]["background"]="#ffffff";spec["config"]["axis"].update({"labelFontSize":12,"titleFontSize":12,"tickCount":4,"domain":False,"ticks":False,"labelPadding":8,"titlePadding":10,"gridOpacity":0.7});spec["layer"][0]["encoding"]["x"]["axis"]["grid"]=False;spec["layer"][1]["encoding"]["x"]["axis"]["grid"]=False;render_vega(d,spec)
                 else: chart(result,"product_id","revenue")
     with st.container(border=True): heading("Detalle de clasificación");show_table(result)
 
@@ -1447,14 +1736,15 @@ def render_restock(backend,stats):
     if not dates: return
     recommendation=call_stats(stats,"restock_recommendations",*dates,int(coverage),int(safety))
     if isinstance(recommendation,pd.DataFrame) and "restock_quantity" in recommendation:
+        
         amounts=pd.to_numeric(recommendation.restock_quantity,errors="coerce");known=amounts.notna();needed=amounts>0
         a,b,c=st.columns(3)
-        with a: kpi("Referencias a reponer",numeric(int(needed.sum())),"Cantidad positiva sugerida",AMBER)
-        with b: kpi("Unidades a comprar",numeric(amounts.sum() if known.any() else MISSING),"Total de sugerencias conocidas",TEAL)
-        with c: kpi("Sin datos suficientes",numeric(int((~known).sum())),"Revisar información",BLUE)
+        with a: kpi("Referencias a reponer",numeric(int(needed.sum())),"Datos de prueba" if is_sample(recommendation) else "Cantidad positiva sugerida",AMBER)
+        with b: kpi("Unidades a comprar",numeric(amounts.sum() if known.any() else MISSING),"Datos de prueba" if is_sample(recommendation) else "Total de sugerencias conocidas",TEAL)
+        with c: kpi("Sin datos suficientes",numeric(int((~known).sum())),"Datos de prueba" if is_sample(recommendation) else "Revisar información",BLUE)
         with st.container(border=True):
             heading("Prioridad de reposición","Ordenada por cantidad recomendada")
-            d=recommendation.loc[needed].sort_values("restock_quantity",ascending=False);chart(d.head(12),"name" if "name" in d and d.name.notna().all() else "product_id","restock_quantity",color=TEAL,height=265)
+            d=recommendation.loc[needed].sort_values("restock_quantity",ascending=False);d.attrs.update(recommendation.attrs);chart(d.head(12),"name" if "name" in d and d.name.notna().all() else "product_id","restock_quantity",color=TEAL,height=265)
             show_table(recommendation)
     stat_panel(stats,"minimum_stock",(*dates,int(safety)),"Puntos de reposición","product_id","reorder_point")
 
@@ -1465,10 +1755,10 @@ def render_sources(backend):
         heading("Origen activo","Las fuentes analíticas son independientes de las operaciones de gestión.")
         a,b,c=st.columns(3)
         with a: kpi("Fuente", "Demo" if backend.demo else st.session_state.get("external_label","Inventario local").split(" · ")[0],"Dataset seleccionado",BLUE)
-        with b: kpi("Entorno","Simulado" if backend.demo else "Real","No se mezclan registros",AMBER if backend.demo else TEAL)
+        with b: kpi("Entorno","Prueba" if backend.demo else "Real","No se mezclan registros",AMBER if backend.demo else TEAL)
         with c: kpi("Destino","Analítica","Sin escritura de datos externos",BLUE)
     if backend.demo:
-        st.info("La demo utiliza su propio catálogo y movimientos. Elegí Automático o Inventario real para conectar CSV, APIs o DataFrames.")
+        st.info("La demostración utiliza su propio catálogo y movimientos. En Inventario real podés conectar otras fuentes de análisis.")
         with st.container(border=True):
             heading("Vista previa del catálogo");show_table(flatten(backend.products()),["id","name","category","stock","unit_cost"])
         with st.container(border=True):
@@ -1533,7 +1823,12 @@ def render_sources(backend):
                         elif source=="API JSON":result=safe(InventoryData.from_api,url,mapping,kind,records_path=path or None)
                         else:result=safe(InventoryData.from_dataframe,data_preview,mapping,kind)
                     if result is not MISSING:
-                        st.session_state.external_data=result;st.session_state.external_label=f"{source} · {kind}";st.session_state.ik_notice="Fuente cargada.";st.rerun()
+                        reader=getattr(result,"get_products" if kind=="products" else "get_events",None)
+                        preview=safe(reader,quiet=True) if callable(reader) else MISSING
+                        if not isinstance(preview,pd.DataFrame):
+                            st.info("La fuente se leyó, pero el adaptador de InventoryKit todavía no devuelve registros utilizables. Se conserva la fuente anterior.")
+                        else:
+                            st.session_state.external_data=result;st.session_state.external_label=f"{source} · {kind}";st.session_state.ik_notice="Fuente cargada.";st.rerun()
                 except Exception as ex:st.warning(str(ex))
     data=st.session_state.get("external_data")
     if data is None and any(method_pending(InventoryData,m) for m in ("from_inventory","from_csv","from_api","from_dataframe")):
@@ -1581,80 +1876,53 @@ def method_pending(owner,name,seen=None):
     return False
 
 
-def pending_for_page(page):
-    from inventorykit import Inventory,InventoryData,InventoryStatistics,Filter,Projection,Sort
-    from inventorykit.storage import SQLiteStorage
-    core={
-        "Resumen":["find","find_events","low_stock"],
-        "Productos":["find"],
-        "Movimientos":["find","find_events","stock","receive_one","remove_one"],
-        "Ajustes y alertas":["find","stock","adjust_stock","set_minimum_stock","low_stock"],
-        "Historial":["find","history","stock","stock_at"],
-        "Consultas avanzadas":["find" if st.session_state.get("query_entity","Productos")=="Productos" else "find_events"],
-    }
-    stats={"Resumen":["inventory_value","sales_by_period"],"Ventas y demanda":["top_products","least_sold_products","sales_by_period","peak_periods","movement_summary"],"Stock y rotación":["stock_evolution","stock_turnover","dead_stock"],"Valor y ABC":["inventory_value","abc_analysis"],"Reposición":["minimum_stock","restock_recommendations"]}
-    methods=list(core.get(page,[]))
-    if page=="Productos":
-        section=st.session_state.get("product_section","Catálogo")
-        methods+= {"Registrar":["add_one"],"Editar / desactivar":["get_one","update_one","delete_one","stock"],"Operaciones múltiples":["add_many","get_many","receive_many","remove_many","delete_many"]}.get(section,[])
-    checks=[(Inventory,m) for m in methods]
-    for m in methods:
-        storage_method={"find":"_find_products","find_events":"_find_events","stock_at":"_get_stock_at","update_one":"_update_product"}.get(m)
-        if storage_method:checks.append((SQLiteStorage,storage_method))
-    if page=="Consultas avanzadas":checks.extend((c,"__init__") for c in (Filter,Projection,Sort))
-    if page in stats:
-        checks.extend((InventoryStatistics,m) for m in ["__init__",*stats[page]])
-        if st.session_state.get("external_data") is None or page=="Resumen":
-            checks.extend((InventoryData,m) for m in ("from_inventory","get_products","get_events"))
-            checks.extend([(Inventory,"find"),(Inventory,"find_events"),(SQLiteStorage,"_find_products"),(SQLiteStorage,"_find_events")])
-    if page=="Fuentes de datos":
-        # The connection screen remains real; missing adapters are shown as unavailable.
-        return []
-    return list(dict.fromkeys(f"{owner.__name__}.{m}" for owner,m in checks if method_pending(owner,m)))
-
-
 def demo_backend():
-    if "demo_inventory" not in st.session_state: st.session_state.demo_inventory=DemoInventory()
-    return Backend(st.session_state.demo_inventory,True)
-
+    existing=st.session_state.get("ik_demo_session")
+    if getattr(existing,"schema_version",None)!=2:
+        st.session_state.ik_demo_session=DemoSession()
+    return Backend(st.session_state.ik_demo_session,True)
 
 def scroll_on_navigation():
     if not st.session_state.pop("ik_scroll_top",False): return
     # Scroll only on explicit navigation. Do not reset the viewport after edits/filters.
-    from streamlit.components.v1 import html
-    html("""<script>try{const d=window.parent.document;const m=d.querySelector('[data-testid=stMain]')||d.querySelector('section.main');if(m)m.scrollTo({top:0,behavior:'instant'});window.parent.scrollTo(0,0);}catch(e){}</script>""",height=0,width=0)
+    try:
+        from streamlit.components.v1 import html
+        html("""<script>try{const w=window.parent,d=w.document;const reset=()=>{const m=d.querySelector('[data-testid=stMain]')||d.querySelector('section.main');if(m)m.scrollTop=0;w.scrollTo(0,0);};reset();w.requestAnimationFrame(reset);}catch(e){}</script>""",height=0,width=0)
+    except (ImportError,AttributeError):
+        pass
 
 
 def render_sidebar():
     icons={"Resumen":"▦","Productos":"▤","Movimientos":"⇄","Ajustes y alertas":"◎","Historial":"◷","Consultas avanzadas":"⌕","Ventas y demanda":"↗","Stock y rotación":"↻","Valor y ABC":"◫","Reposición":"＋","Fuentes de datos":"▥"}
     pages=[p for group in PAGES.values() for p in group]
     if st.session_state.get("ik_nav") not in pages: st.session_state.ik_nav="Resumen"
+    modes=["Demostración","Inventario real"]
+    if st.session_state.get("ik_mode") not in modes: st.session_state.ik_mode="Demostración"
+    keys={"GESTIÓN":"ik_menu_gestion_v2","ANÁLISIS":"ik_menu_analisis_v2"}
+    for group,items in PAGES.items():
+        st.session_state[keys[group]]=st.session_state.ik_nav if st.session_state.ik_nav in items else None
+    def on_nav(group):
+        selected=st.session_state.get(keys[group])
+        if selected in PAGES[group]:
+            st.session_state.ik_nav=selected
+            st.session_state.ik_scroll_top=True
+            st.session_state.pop("ik_query_result",None)
     with st.sidebar:
         st.markdown('<div class="ik-brand"><div class="ik-mark"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="1.7" stroke-linejoin="round"><path d="M3 7l9-4 9 4v10l-9 4-9-4z M3 7l9 4 9-4 M12 11v10 M7.5 5l9 4"/></svg></div><div><div class="ik-brand-name">InventoryKit</div><div class="ik-brand-sub">Workspace · Ferretería</div></div></div>',unsafe_allow_html=True)
-        mode=st.selectbox("Entorno de trabajo",["Automático","Demostración","Inventario real"],key="ik_mode",help="Automático usa las funciones disponibles de InventoryKit y una demo aislada cuando faltan capacidades.")
+        mode=st.selectbox("Entorno de trabajo",modes,key="ik_mode")
         for group,items in PAGES.items():
-            st.markdown(f'<div class="ik-nav-label">{group}</div>',unsafe_allow_html=True)
-            for page in items:
-                if st.button(f"{icons[page]}  {page}",key=f"nav_{page}",type="primary" if st.session_state.ik_nav==page else "secondary",use_container_width=True):
-                    navigate(page)
+            st.radio(group,items,index=None,key=keys[group],format_func=lambda page:f"{icons[page]}  {page}",on_change=on_nav,args=(group,))
         st.divider()
-        if mode!="Inventario real":
-            st.caption("Automático: biblioteca real cuando está disponible." if mode=="Automático" else "Entorno de prueba · cambios de esta sesión.")
-            if st.button("Restablecer datos de demo",key="demo_reset",use_container_width=True):
-                st.session_state.pop("demo_inventory",None);st.session_state.pop("ik_query_result",None);st.session_state.pop("ik_historical",None);st.rerun()
-        else:
-            st.caption("Fuente: "+st.session_state.get("external_label","Inventario local"))
         st.markdown('<div class="ik-footer">INVENTORYKIT · 2026<br>Samsung Innovation Campus</div>',unsafe_allow_html=True)
     page=st.session_state.ik_nav
     group=next(g for g,items in PAGES.items() if page in items)
     return mode,group,page
 
-
 def render(backend,group,page):
-    source=(backend.demo,group)
+    source=(backend.demo,group,st.session_state.get("ik_mode"))
     previous=st.session_state.get("ik_last_source")
-    if previous is not None and previous[0]!=source[0]:
-        for k in ("ik_query_result","ik_historical","movement_pid","edit_pid","adjust_pid","minimum_pid","history_pid","chart_pid","catalog_cat","catalog_page"):
+    if previous is not None and (previous[0]!=source[0] or len(previous)<3 or previous[2]!=source[2]):
+        for k in ("ik_query_result","ik_historical","movement_pid","edit_pid","adjust_pid","minimum_pid","history_pid","chart_pid","catalog_cat","catalog_page","catalog_search","catalog_status","catalog_inactive","ik_added_product"):
             st.session_state.pop(k,None)
     st.session_state.ik_last_source=source
     if notice:=st.session_state.pop("ik_notice",None): st.toast(notice)
@@ -1665,40 +1933,31 @@ def render(backend,group,page):
     if group=="GESTIÓN": management[page](backend)
     elif page=="Fuentes de datos": render_sources(backend)
     else:
-        stats=safe(backend.statistics,None if backend.demo else st.session_state.get("external_data"))
+        stats=backend.statistics() if backend.demo else HybridStatistics(backend,st.session_state.get("external_data"))
         analytics[page](backend,stats)
+
 
 
 def main():
     st.set_page_config(page_title="Inventory Kit | Ferretería",page_icon=None,layout="wide",initial_sidebar_state="expanded")
     st.markdown(CSS,unsafe_allow_html=True)
     mode,group,page=render_sidebar()
-    st.session_state.ik_pending=[]
+    st.session_state.ik_chart_index=0
     scroll_on_navigation()
     if mode=="Demostración":
-        render(demo_backend(),group,page)
+        try:
+            render(demo_backend(),group,page)
+        except Exception:
+            LOG.exception("Pantalla de demostración %s",page)
+            st.error("No se pudo cargar esta pantalla. Las demás pantallas siguen disponibles.")
         return
     try:
         from inventorykit import Inventory
-        pending=pending_for_page(page) if mode=="Automático" else []
-        if pending:
-            # Never substitute real external datasets with simulated results.
-            if group=="ANÁLISIS" and page!="Fuentes de datos" and st.session_state.get("external_data") is not None:
-                st.warning("La fuente externa real sigue activa. Faltan funciones de análisis: "+", ".join(pending))
-                return
-            st.session_state.ik_pending=pending
-            render(demo_backend(),group,page)
-            return
         with Inventory(str(DB)) as inventory:
             render(Backend(inventory,False),group,page)
-    except ImportError as error:
-        if mode=="Automático" and st.session_state.get("external_data") is None:
-            st.caption("Biblioteca no disponible en este entorno. Vista de prueba automática.")
-            render(demo_backend(),group,page)
-        else: st.error(f"No se pudo importar InventoryKit: {error}")
     except Exception as error:
-        st.error(f"No se pudo utilizar el inventario real: {error}")
-        st.caption("No se sustituyeron los resultados reales por datos simulados. Podés elegir Demostración en el menú lateral.")
+        LOG.exception("Pantalla %s",page)
+        st.error("No se pudo cargar esta pantalla del inventario real. El detalle está en la terminal. Las demás pantallas siguen disponibles.")
 
 
 if __name__=="__main__":

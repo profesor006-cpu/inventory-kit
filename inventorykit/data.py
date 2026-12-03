@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pandas as pd
 import json
-
+import requests
 from .inventory import Inventory
 from .query import Filter, Projection
 
@@ -11,6 +11,13 @@ from .query import Filter, Projection
 class InventoryData:
     def __init__(self) -> None:
         self._inventory = None
+        self._df = None
+        self._source = None
+        self._path = None
+        self._url = None
+        self._mapping = None
+        self._kind = None
+        self._records_path = None
 
     @classmethod
     def from_inventory(cls, inventory: Inventory) -> InventoryData:
@@ -24,8 +31,19 @@ class InventoryData:
 
     @classmethod
     def from_csv(cls, path: str, mapping: dict, kind: str) -> InventoryData:
-        pass
+        if kind not in ("products", "events", "sales"):
+            raise ValueError("Invalid kind")
+        df = cls._load_csv(path)
+        df = cls._rename_columns(df, mapping)
+        instance = cls()
+        instance._df = df
+        instance._source = "csv"
+        instance._path = path
+        instance._mapping = mapping
+        instance._kind = kind
 
+        return instance
+    
     @classmethod
     def from_api(
         cls,
@@ -35,7 +53,21 @@ class InventoryData:
         *,
         records_path: str | None = None
     ) -> InventoryData:
-        pass
+            if kind not in ("products", "events", "sales"):
+                raise ValueError("Invalid kind")
+            data = cls._fetch_api(url)
+            records = cls._extract_json_records(data, records_path)
+            df = pd.DataFrame.from_records(records)
+            df = cls._rename_columns(df, mapping)
+            instance = cls()
+            instance._df = df
+            instance._source = "api"
+            instance._url = url
+            instance._mapping = mapping
+            instance._kind = kind
+            instance._records_path = records_path
+
+            return instance
 
     @classmethod
     def from_dataframe(
@@ -44,7 +76,19 @@ class InventoryData:
         mapping: dict,
         kind: str
     ) -> InventoryData:
-        pass
+        if kind not in ("products", "events", "sales"):
+            raise ValueError("Invalid kind")
+        if not isinstance(df, pd.DataFrame):
+            raise TypeError("Expected a DataFrame")
+        df = cls._rename_columns(df, mapping)
+        instance = cls()
+        instance._df = df
+        instance._source = "dataframe"
+        instance._mapping = mapping
+        instance._kind = kind
+
+        return instance
+         
 
     def get_products(
         self,
@@ -78,20 +122,46 @@ class InventoryData:
         pass
 
     def refresh(self) -> None:
-        pass
+        if self._source == "csv":
+            df = self._load_csv(self._path)
+            df = self._rename_columns(df, self._mapping)
+            self._df = df
+        elif self._source == "api":
+            data = self._fetch_api(self._url)
+            records = self._extract_json_records(data, self._records_path)
+            df = pd.DataFrame.from_records(records)
+            self._df = self._rename_columns(df, self._mapping)
 
     def _load_csv(self, path: str) -> pd.DataFrame:
-        pass
+        df = pd.read_csv(path, dtype=str)
+        return df
 
     def _fetch_api(self, url: str) -> dict | list:
-        pass
+        response = requests.get(url, timeout=10)
+        response.raise_for_status()
+        py = response.json()
+        if isinstance(py, (dict, list)):
+            return py
+        else:
+            raise ValueError("Invalid JSON structure")
 
     def _extract_json_records(
         self,
         data: dict | list,
         records_path: str | None = None
     ) -> list[dict]:
-        pass
+        py = data
+        if records_path is not None:
+            keys = records_path.split(".")
+        for key in keys:
+            if not isinstance(py, dict) or key not in py:
+                raise ValueError("Invalid records path")
+            py = py[key]
+
+        if isinstance(py, list) and all(isinstance(item, dict) for item in py):
+            return py
+        else:
+            raise ValueError("Invalid JSON structure")
 
     def _query_inventory_products(
         self,
@@ -196,7 +266,8 @@ class InventoryData:
         df: pd.DataFrame,
         mapping: dict
     ) -> pd.DataFrame:
-        pass
+        df = df.rename(columns=mapping)
+        return df
 
     def _normalize_types(
         self,
