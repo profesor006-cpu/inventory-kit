@@ -42,6 +42,7 @@ class SQLiteStorage:
         ),
         quantity INTEGER NOT NULL,
         timestamp TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        attributes TEXT NOT NULL DEFAULT '{}',
         CHECK (
             (
                 type IN ('PRODUCT_CREATED', 'PRODUCT_DELETED')
@@ -61,10 +62,8 @@ class SQLiteStorage:
     )"""
 )
         self.conn.execute(
-    """CREATE INDEX IF NOT EXISTS idx_events_product
-    ON events(product_id, id)"""
+    """CREATE INDEX IF NOT EXISTS idx_events_product ON events(product_id, id)"""
 )
-       
 
         
     def close(self):
@@ -89,11 +88,19 @@ class SQLiteStorage:
                     (product_id, name, category, description, attributes_json))
         
 
-    def _insert_event(self, product_id: str, event_type: str, quantity: int) -> int:
+    def _insert_event(
+        self,
+        product_id: str,
+        event_type: str,
+        quantity: int,
+        attributes: dict | None = None,
+    ) -> int:
+        attributes_json = json.dumps(attributes if attributes is not None else {})
         cursor = self.conn.execute(
-                        """INSERT INTO events (product_id, type, quantity) VALUES (?, ?, ?)""",
-                        (product_id, event_type, quantity))
-        return cursor.lastrowid #El id que la base le dio a la fila insertada
+            """INSERT INTO events (product_id, type, quantity, attributes) VALUES (?, ?, ?, ?)""",
+            (product_id, event_type, quantity, attributes_json),
+        )
+        return cursor.lastrowid
 
     def _get_event(self, event_id: int) -> tuple[int, str, str, int, str] | None:
         cursor = self.conn.execute(
@@ -183,9 +190,37 @@ class SQLiteStorage:
             for row in cursor.fetchall()
         ]
 
-    def _find_events(self, filter: Filter | None = None, projection: Projection | None = None, sort: Sort | None = None, limit: int | None = None, skip: int = 0) -> list[dict]:
-        pass
+    # Devuelve cada fila como diccionario {columna: valor} para que lo consuma InventoryData.
+    def _find_events(
+        self,
+        filter: Filter | None = None,
+        projection: Projection | None = None,
+        sort: Sort | None = None,
+        limit: int | None = None,
+        skip: int = 0,
+    ) -> list[dict]:
+        compiler = _QueryCompiler()
 
+        # Compilamos la consulta SQL parametrizada para la entidad "events"
+        sql, params = compiler._compile_query(
+            entity="events",
+            filter=filter,
+            projection=projection,
+            sort=sort,
+            limit=limit,
+            skip=skip,
+        )
+
+        # Ejecutamos la consulta en SQLite
+        cursor = self._execute_query(sql, params)
+
+        # Obtenemos los nombres de las columnas que devolvió la consulta (primer elemento de la tupla description)
+        columns = [column[0] for column in cursor.description]
+
+        # Convertimos cada fila de SQLite en un diccionario {columna: valor}
+        return [dict(zip(columns, row)) for row in cursor.fetchall()]
+
+    # Cuenta cuántos productos cumplen el filtro sin traer todas las filas a memoria.
     def _count_products(self, filter: Filter | None = None, include_inactive: bool = False) -> int:
         compiler = _QueryCompiler()
 
@@ -202,6 +237,7 @@ class SQLiteStorage:
 
         return cursor.fetchone()[0]
 
+    # Cuenta cuántos eventos cumplen el filtro sin traer todas las filas a memoria.
     def _count_events(self, filter: Filter | None = None) -> int:
         compiler = _QueryCompiler()
 
@@ -298,14 +334,18 @@ class SQLiteStorage:
 
         return cursor.rowcount
 
+    # Devuelve el stock de un producto en un momento específico.
     def _get_stock_at(self, product_id: str, timestamp: str) -> int:
         pass
 
+    # Devuelve el historial de stock de un producto entre dos fechas.
     def _get_stock_history(self, product_id: str, start: str, end: str) -> list[dict]:
         pass
 
+    # Ejecuta una consulta SQL con parámetros y devuelve el cursor.
     def _execute_query(self, sql: str, parameters: list) -> sqlite3.Cursor:
         return self.conn.execute(sql, parameters)
 
+    # Migración de esquema: placeholder para futuras actualizaciones de la base de datos.
     def _migrate_schema(self) -> None:
         pass

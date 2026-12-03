@@ -80,7 +80,18 @@ class Inventory:
         return [self._row_to_event(row) for row in rows]
 
     def _rows_to_dicts(self, rows: list) -> list[dict]:
-        pass
+        if not rows:
+            return []
+        result = []
+        for row in rows:
+            item = dict(row)
+            if isinstance(item.get("attributes"), str):
+                try:
+                    item["attributes"] = json.loads(item["attributes"])
+                except ValueError:
+                    item["attributes"] = {}
+            result.append(item)
+        return result
 
 # ----------------------------------------------------------------------
 # Coordinadores de transacciones atómicas 
@@ -115,12 +126,12 @@ class Inventory:
 # ----------------------------------------------------------------------
 
     def _add_internal(
-    self,
-    id: str,
-    name: str,
-    category: str | None = None,
-    description: str | None = None,
-    attributes: dict | None = None,
+        self,
+        id: str,
+        name: str,
+        category: str | None = None,
+        description: str | None = None,
+        attributes: dict | None = None,
     ) -> Product:
         id = self._validate_text(id, "id")
         name = self._validate_text(name, "name")
@@ -173,7 +184,8 @@ class Inventory:
                 f"Stock insuficiente para {id!r}: hay {available} y se pidieron {quantity}"
             )
 
-        event_id = self._storage._insert_event(id, EventType.STOCK_REMOVED, quantity)
+        # Aquí pasamos attributes para que se guarden reason="sale", unit_price, etc.
+        event_id = self._storage._insert_event(id, EventType.STOCK_REMOVED, quantity, attributes)
         return self._row_to_event(self._storage._get_event(event_id))
 
 
@@ -193,16 +205,22 @@ class Inventory:
 # -----------------------------------------------------------------------
 
     def add_one(
-    self,
-    id: str,
-    name: str,
-    *,
-    category: str | None = None,
-    description: str | None = None,
-    attributes: dict | None = None,
+        self,
+        id: str,
+        name: str,
+        *,
+        category: str | None = None,
+        description: str | None = None,
+        attributes: dict | None = None,
     ) -> Product:
+        """Registra un producto nuevo asegurando atomicidad transaccional."""
         return self._execute_transaction(
-            self._add_internal, id, name, category, description, attributes
+            self._add_internal, 
+            id, 
+            name, 
+            category=category, 
+            description=description, 
+            attributes=attributes,
         )        
 
     def get_one(self, id: str) -> Product:
@@ -213,7 +231,7 @@ class Inventory:
         return self._row_to_product(row)
 
     def receive_one(self, id: str, quantity: int) -> InventoryEvent:
-        #Registra una entrada de mercadería, validando antes de modificar la BD
+        """Registra una entrada de mercadería, validando antes de modificar la BD"""
         id = self._validate_text(id, "id")
         quantity = self._validate_quantity(quantity)
         self._storage._begin_write()
@@ -226,7 +244,16 @@ class Inventory:
                  raise   
         return self._row_to_event(self._storage._get_event(event_id))
 
-    def remove_one(self, id: str, quantity: int) -> InventoryEvent:
+    def remove_one(
+            self, 
+            id: str, 
+            quantity: int, 
+            attributes: dict | None = None
+        ) -> InventoryEvent:
+        """Registra una salida de mercadería asegurando atomicidad transaccional.""" 
+        return self._execute_transaction(self._remove_internal, id, quantity, attributes=attributes)
+    
+    """
         #Registra una salida de mercadería, validando antes de cambiar la BD
         id = self._validate_text(id, "id")
         quantity = self._validate_quantity(quantity)
@@ -245,6 +272,7 @@ class Inventory:
             self._storage._rollback()
             raise
         return self._row_to_event(self._storage._get_event(event_id))
+    """
 
     def delete_one(self, id: str) -> InventoryEvent:
         return self._execute_transaction(self._delete_internal, id)
@@ -564,6 +592,7 @@ class Inventory:
         limit,
         skip
         )
+        return self._rows_to_dicts(rows) if rows is not None else []
 
     def find_event(self, filter: Filter | None = None, projection: Projection | None = None, sort: Sort | None = None) -> dict | None:
         rows = self.find_events(
@@ -776,11 +805,3 @@ class Inventory:
         self._require_product(id)
         return self._storage._update_product(id, changes)
 
-
-    def _remove_internal(self, id: str, quantity: int, attributes: dict | None = None) -> InventoryEvent:
-        pass
-
-    def _delete_internal(self, id: str) -> InventoryEvent:
-        pass
-
- 
