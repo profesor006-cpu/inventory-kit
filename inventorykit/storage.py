@@ -1,4 +1,3 @@
-from .query import Filter, Projection, Sort
 import sqlite3
 import json
 from typing import Any
@@ -12,6 +11,7 @@ class SQLiteStorage:
         self.conn = sqlite3.connect(path, isolation_level=None)
         self.conn.execute("PRAGMA foreign_keys = ON")
         self._create_tables()
+        self._migrate_schema()
 
     
     def _create_tables(self):
@@ -102,9 +102,9 @@ class SQLiteStorage:
         )
         return cursor.lastrowid
 
-    def _get_event(self, event_id: int) -> tuple[int, str, str, int, str] | None:
+    def _get_event(self, event_id: int) -> tuple[int, str, str, int, str, str] | None:
         cursor = self.conn.execute(
-            """SELECT id, product_id, type, quantity, timestamp
+            """SELECT id, product_id, type, quantity, timestamp, attributes
                 FROM events
                 WHERE id = ?""", (event_id,))
         return cursor.fetchone()
@@ -153,8 +153,8 @@ class SQLiteStorage:
         resultado = cursor.fetchall()
         return resultado
 
-    def _get_history(self, product_id: str) -> list[tuple[int, str, str, int, str]]:
-        cursor = self.conn.execute("""SELECT id, product_id, type, quantity, timestamp
+    def _get_history(self, product_id: str) -> list[tuple[int, str, str, int, str, str]]:
+        cursor = self.conn.execute("""SELECT id, product_id, type, quantity, timestamp, attributes
                                     FROM events
                                     WHERE product_id = ?
                                     ORDER BY id;""", (product_id,))
@@ -346,6 +346,12 @@ class SQLiteStorage:
     def _execute_query(self, sql: str, parameters: list) -> sqlite3.Cursor:
         return self.conn.execute(sql, parameters)
 
-    # Migración de esquema: placeholder para futuras actualizaciones de la base de datos.
+    # Migración de esquema: asegura que bases SQLite previas tengan la columna attributes en events.
     def _migrate_schema(self) -> None:
-        pass
+        columns = {
+            row[1] for row in self.conn.execute("PRAGMA table_info(events)").fetchall()
+        }
+        if "attributes" not in columns:
+            self.conn.execute(
+                "ALTER TABLE events ADD COLUMN attributes TEXT NOT NULL DEFAULT '{}'"
+            )
