@@ -70,8 +70,13 @@ class Inventory:
 
     #Convierte una tupla de la bd en un InventoryEvent
     def _row_to_event(self, row: tuple) -> InventoryEvent:
-        event_id, product_id, event_type, quantity, timestamp = row
-        return InventoryEvent(event_id, product_id, event_type, quantity, timestamp)
+        event_id, product_id, event_type, quantity, timestamp = row[:5]
+        attributes = {}
+        if len(row) > 5 and row[5] is not None:
+            attributes = json.loads(row[5]) if isinstance(row[5], str) else row[5]
+        return InventoryEvent(
+            event_id, product_id, event_type, quantity, timestamp, attributes
+        )
 
     def _rows_to_products(self, rows: list) -> list[Product]:
         return [self._row_to_product(row) for row in rows]
@@ -158,7 +163,7 @@ class Inventory:
         attributes = self._validate_attributes(attributes)
         self._require_product(id)
 
-        event_id = self._storage._insert_event(id, EventType.STOCK_RECEIVED, quantity)
+        event_id = self._storage._insert_event(id, EventType.STOCK_RECEIVED, quantity, attributes)
         return self._row_to_event(self._storage._get_event(event_id))
 
 
@@ -230,49 +235,27 @@ class Inventory:
             raise ProductNotFoundError(f"El producto con id {id!r} no existe")
         return self._row_to_product(row)
 
-    def receive_one(self, id: str, quantity: int) -> InventoryEvent:
-        """Registra una entrada de mercadería, validando antes de modificar la BD"""
-        id = self._validate_text(id, "id")
-        quantity = self._validate_quantity(quantity)
-        self._storage._begin_write()
-        try:
-            self._require_product(id)
-            event_id = self._storage._insert_event(id, EventType.STOCK_RECEIVED, quantity)
-            self._storage._commit()
-        except BaseException:
-                 self._storage._rollback()
-                 raise   
-        return self._row_to_event(self._storage._get_event(event_id))
+    def receive_one(
+        self,
+        id: str,
+        quantity: int,
+        attributes: dict | None = None,
+    ) -> InventoryEvent:
+        """Registra una entrada de mercadería asegurando atomicidad transaccional."""
+        return self._execute_transaction(
+            self._receive_internal, id, quantity, attributes=attributes
+        )
 
     def remove_one(
-            self, 
-            id: str, 
-            quantity: int, 
-            attributes: dict | None = None
-        ) -> InventoryEvent:
-        """Registra una salida de mercadería asegurando atomicidad transaccional.""" 
-        return self._execute_transaction(self._remove_internal, id, quantity, attributes=attributes)
-    
-    """
-        #Registra una salida de mercadería, validando antes de cambiar la BD
-        id = self._validate_text(id, "id")
-        quantity = self._validate_quantity(quantity)
-        #Hacemos write lock para asegurarnos que no hayan errores
-        self._storage._begin_write()
-        try:
-            self._require_product(id)
-            available = self._storage._calculate_stock(id)
-            #Si se pide quitar más de lo que hay guardado, se rechaza y hace rollback
-            if quantity > available:
-                raise InsufficientStockError(
-                    f"Stock insuficiente para {id!r}: hay {available} y se pidieron {quantity}")
-            event_id = self._storage._insert_event(id, EventType.STOCK_REMOVED, quantity)
-            self._storage._commit()
-        except BaseException:
-            self._storage._rollback()
-            raise
-        return self._row_to_event(self._storage._get_event(event_id))
-    """
+        self,
+        id: str,
+        quantity: int,
+        attributes: dict | None = None,
+    ) -> InventoryEvent:
+        """Registra una salida de mercadería asegurando atomicidad transaccional."""
+        return self._execute_transaction(
+            self._remove_internal, id, quantity, attributes=attributes
+        )
 
     def delete_one(self, id: str) -> InventoryEvent:
         return self._execute_transaction(self._delete_internal, id)

@@ -254,7 +254,7 @@ class InventoryStatistics:
                     "category": pd.Series(dtype="string"),
                     "stock": pd.Series(dtype="int64"),
                     "unit_cost": pd.Series(dtype="float64"),
-                    "total_value": pd.Series(dtype="float64"),
+                    "inventory_value": pd.Series(dtype="float64"),
                 }
             )
 
@@ -270,13 +270,17 @@ class InventoryStatistics:
         # Calculamos el costo total por producto usando la función auxiliar
         valued = self._calculate_inventory_cost(products)
 
-        # Ordenamos de mayor valor a menor valor; si empatan, por id menor a mayor
-        valued = valued.sort_values(["total_value", "product_id"], ascending=[False, True])
+        # Ordenamos de mayor valor a menor valor (dejando sin costo al final); si empatan, por id
+        valued = valued.sort_values(
+            ["inventory_value", "product_id"],
+            ascending=[False, True],
+            na_position="last",
+        )
 
         # Agregamos nombre y categoría para que el reporte sea legible
         result = self._merge_product_information(valued)
         return result[
-            ["product_id", "name", "category", "stock", "unit_cost", "total_value"]
+            ["product_id", "name", "category", "stock", "unit_cost", "inventory_value"]
         ].reset_index(drop=True)
 
 
@@ -309,9 +313,8 @@ class InventoryStatistics:
                     "category": pd.Series(dtype="string"),
                     "units_sold": pd.Series(dtype="int64"),
                     "revenue": pd.Series(dtype="float64"),
-                    "share": pd.Series(dtype="float64"),
-                    "cumulative_share": pd.Series(dtype="float64"),
-                    "abc_category": pd.Series(dtype="string"),
+                    "cumulative_percentage": pd.Series(dtype="float64"),
+                    "abc_class": pd.Series(dtype="string"),
                 }
             )
 
@@ -342,9 +345,8 @@ class InventoryStatistics:
                 "category",
                 "units_sold",
                 "revenue",
-                "share",
-                "cumulative_share",
-                "abc_category",
+                "cumulative_percentage",
+                "abc_class",
             ]
         ].reset_index(drop=True)
 
@@ -363,8 +365,8 @@ class InventoryStatistics:
                     "name": pd.Series(dtype="string"),
                     "category": pd.Series(dtype="string"),
                     "daily_demand": pd.Series(dtype="float64"),
-                    "lead_time_days": pd.Series(dtype="int64"),
-                    "suggested_minimum_stock": pd.Series(dtype="int64"),
+                    "lead_time_days": pd.Series(dtype="float64"),
+                    "reorder_point": pd.Series(dtype="Int64"),
                 }
             )
 
@@ -381,11 +383,11 @@ class InventoryStatistics:
         sales = self._get_sales(start, end)
         demand = self._calculate_daily_demand(sales, start, end)
 
-        # Catálogo base con los plazos de entrega
+        # Catálogo base con los plazos de entrega (conserva NaN si un producto no tiene plazo)
         catalog = pd.DataFrame(
             {
                 "product_id": products["id"].astype("string"),
-                "lead_time_days": products["lead_time_days"].fillna(0).astype("int64"),
+                "lead_time_days": pd.to_numeric(products["lead_time_days"], errors="coerce"),
             }
         ).drop_duplicates(subset="product_id")
 
@@ -408,7 +410,7 @@ class InventoryStatistics:
                 "category",
                 "daily_demand",
                 "lead_time_days",
-                "suggested_minimum_stock",
+                "reorder_point",
             ]
         ].reset_index(drop=True)
 
@@ -449,7 +451,7 @@ class InventoryStatistics:
 
         # Primero mostramos lo que más urge reponer (más unidades sugeridas)
         recommended = recommended.sort_values(
-            ["restock_units", "product_id"], ascending=[False, True]
+            ["restock_quantity", "product_id"], ascending=[False, True]
         )
         result = self._merge_product_information(recommended)
         return result[
@@ -460,110 +462,9 @@ class InventoryStatistics:
                 "stock",
                 "daily_demand",
                 "target_stock",
-                "restock_units",
+                "restock_quantity",
             ]
         ].reset_index(drop=True)
-
-
-    # -------------------------------------------------------------------------
-    # Funciones privadas auxiliares de soporte (Requeridas por Ingeniería)
-    # -------------------------------------------------------------------------
-
-    # Multiplica existencias de cada producto por su costo unitario
-    def _calculate_inventory_cost(self, products: pd.DataFrame) -> pd.DataFrame:
-        df = products.copy()
-        df["product_id"] = df["id"].astype("string")
-        df["stock"] = df["stock"].fillna(0).astype("int64")
-        # Aseguramos que el costo sea numérico
-        df["unit_cost"] = pd.to_numeric(df["unit_cost"], errors="coerce")
-        # Existencias * costo unitario
-        df["total_value"] = (df["stock"] * df["unit_cost"]).fillna(0.0)
-        return df[["product_id", "stock", "unit_cost", "total_value"]]
-
-
-    # Ingresos totales por producto sumando (cantidad * precio de venta histórico)
-    def _calculate_revenue(self, sales: pd.DataFrame) -> pd.DataFrame:
-        work = sales.copy()
-        work["product_id"] = work["product_id"].astype("string")
-        work["unit_price"] = pd.to_numeric(work["unit_price"], errors="coerce").fillna(0.0)
-        # Ingreso de cada evento individual
-        work["line_revenue"] = work["quantity"] * work["unit_price"]
-        # Agrupamos por producto
-        grouped = work.groupby("product_id", as_index=False).agg(
-            units_sold=("quantity", "sum"),
-            revenue=("line_revenue", "sum"),
-        )
-        grouped["units_sold"] = grouped["units_sold"].astype("int64")
-        return grouped
-
-
-    # Calcula el aporte relativo y el porcentaje acumulado para el análisis ABC
-    def _calculate_cumulative_percentage(self, revenue: pd.DataFrame) -> pd.DataFrame:
-        # Ordenamos de mayor a menor facturación para armar la curva de Pareto
-        df = revenue.sort_values(["revenue", "product_id"], ascending=[False, True]).copy()
-        total = df["revenue"].sum()
-        # Si nadie facturó un peso, todo queda en 0
-        if total <= 0:
-            df["share"] = 0.0
-            df["cumulative_share"] = 0.0
-            return df
-
-        # Porcentaje individual respecto al total
-        df["share"] = df["revenue"] / total
-        # Porcentaje acumulado
-        df["cumulative_share"] = df["share"].cumsum()
-        return df
-
-
-    # Asigna la categoría A, B o C según el porcentaje acumulado y los umbrales
-    def _classify_abc(
-        self, revenue: pd.DataFrame, a_threshold: float, b_threshold: float
-    ) -> pd.DataFrame:
-        df = revenue.copy()
-        if "cumulative_share" not in df.columns:
-            df = self._calculate_cumulative_percentage(df)
-
-        # Evaluamos el acumulado previo para determinar en qué tramo cae el producto
-        prev_cumulative = df["cumulative_share"].shift(1).fillna(0.0)
-        categories = []
-        for prev in prev_cumulative:
-            if prev < a_threshold:
-                categories.append("A")
-            elif prev < b_threshold:
-                categories.append("B")
-            else:
-                categories.append("C")
-        df["abc_category"] = categories
-        return df
-
-
-    # Punto de reposición sugerido: (demanda diaria * lead_time) + (demanda diaria * safety_days)
-    # Redondeado hacia arriba al entero más cercano
-    def _calculate_reorder_point(self, demand: pd.DataFrame, safety_days: int) -> pd.DataFrame:
-        df = demand.copy()
-        raw_reorder = (df["daily_demand"] * df["lead_time_days"]) + (
-            df["daily_demand"] * safety_days
-        )
-        # math.ceil para asegurar que cubra unidades completas
-        df["suggested_minimum_stock"] = raw_reorder.apply(lambda x: int(math.ceil(x)))
-        return df
-
-
-    # Calcula stock objetivo y unidades a reponer: max(0, ceil(objetivo - actual))
-    def _calculate_restock_quantity(
-        self, demand: pd.DataFrame, coverage_days: int, safety_days: int
-    ) -> pd.DataFrame:
-        df = demand.copy()
-        # Stock objetivo para cubrir los días pedidos más los días de seguridad
-        raw_target = (df["daily_demand"] * coverage_days) + (
-            df["daily_demand"] * safety_days
-        )
-        df["target_stock"] = raw_target.apply(lambda x: int(math.ceil(x)))
-        # Lo que falta comprar (si ya tenemos suficiente stock, da 0)
-        df["restock_units"] = (
-            (df["target_stock"] - df["stock"]).clip(lower=0).astype("int64")
-        )
-        return df
 
 
     # Comprueba que el DataFrame tenga las columnas necesarias; si falta alguna lanza InsufficientDataError
@@ -582,6 +483,8 @@ class InventoryStatistics:
             end_ts = pd.to_datetime(end, utc=True)
         except Exception as e:
             raise ValueError(f"Formato de fecha inválido para start o end: {e}")
+        if pd.isna(start_ts) or pd.isna(end_ts):
+            raise ValueError("Las fechas start y end no pueden estar vacías")
         if start_ts > end_ts:
             raise ValueError(
                 f"Período inválido: start ({start!r}) no puede ser posterior a end ({end!r})"
@@ -797,6 +700,7 @@ class InventoryStatistics:
         average = stock.groupby("product_id", as_index=False).agg(average_stock=("stock", "mean"))
         return average
 
+    # Ingresos totales por producto sumando (cantidad * precio de venta histórico)
     def _calculate_revenue(self, sales: pd.DataFrame) -> pd.DataFrame:
         work = sales.copy()
         work["product_id"] = work["product_id"].astype("string")
@@ -809,27 +713,34 @@ class InventoryStatistics:
         grouped["units_sold"] = grouped["units_sold"].astype("int64")
         return grouped
 
+    # Multiplica existencias de cada producto por su costo unitario (conserva NaN si falta unit_cost)
     def _calculate_inventory_cost(self, products: pd.DataFrame) -> pd.DataFrame:
         df = products.copy()
         df["product_id"] = df["id"].astype("string")
         df["stock"] = df["stock"].fillna(0).astype("int64")
         df["unit_cost"] = pd.to_numeric(df["unit_cost"], errors="coerce")
-        df["total_value"] = (df["stock"] * df["unit_cost"]).fillna(0.0)
-        return df[["product_id", "stock", "unit_cost", "total_value"]]
+        df["inventory_value"] = df["stock"] * df["unit_cost"]
+        return df[["product_id", "stock", "unit_cost", "inventory_value"]]
 
+    # Calcula el aporte relativo y el porcentaje acumulado (0..100) para el análisis ABC
     def _calculate_cumulative_percentage(self, revenue: pd.DataFrame) -> pd.DataFrame:
         df = revenue.sort_values(["revenue", "product_id"], ascending=[False, True]).copy()
         total = df["revenue"].sum()
         if total <= 0:
             df["share"] = 0.0
             df["cumulative_share"] = 0.0
+            df["cumulative_percentage"] = 0.0
             return df
 
         df["share"] = df["revenue"] / total
         df["cumulative_share"] = df["share"].cumsum()
+        df["cumulative_percentage"] = (df["cumulative_share"] * 100).round(2)
         return df
 
-    def _classify_abc(self, revenue: pd.DataFrame, a_threshold: float, b_threshold: float) -> pd.DataFrame:
+    # Asigna la clase A, B o C según el acumulado previo y los umbrales
+    def _classify_abc(
+        self, revenue: pd.DataFrame, a_threshold: float, b_threshold: float
+    ) -> pd.DataFrame:
         df = revenue.copy()
         if "cumulative_share" not in df.columns:
             df = self._calculate_cumulative_percentage(df)
@@ -843,25 +754,32 @@ class InventoryStatistics:
                 categories.append("B")
             else:
                 categories.append("C")
-        df["abc_category"] = categories
+        df["abc_class"] = categories
         return df
 
-    def _calculate_reorder_point(self, demand: pd.DataFrame, safety_days: int 
-    ) -> pd.DataFrame:
+    # Punto de reposición sugerido: ceil(demanda diaria * (lead_time + safety_days)); pd.NA si falta lead_time
+    def _calculate_reorder_point(self, demand: pd.DataFrame, safety_days: int) -> pd.DataFrame:
         df = demand.copy()
         raw_reorder = (df["daily_demand"] * df["lead_time_days"]) + (
             df["daily_demand"] * safety_days
         )
-        df["suggested_minimum_stock"] = raw_reorder.apply(lambda x: int(math.ceil(x)))
+        df["reorder_point"] = pd.Series(
+            [int(math.ceil(x)) if pd.notna(x) else pd.NA for x in raw_reorder],
+            index=df.index,
+            dtype="Int64",
+        )
         return df
 
-    def _calculate_restock_quantity(self, demand: pd.DataFrame, coverage_days: int, safety_days: int) -> pd.DataFrame:
+    # Calcula stock objetivo y unidades a reponer: max(0, ceil(objetivo - actual))
+    def _calculate_restock_quantity(
+        self, demand: pd.DataFrame, coverage_days: int, safety_days: int
+    ) -> pd.DataFrame:
         df = demand.copy()
         raw_target = (df["daily_demand"] * coverage_days) + (
             df["daily_demand"] * safety_days
         )
         df["target_stock"] = raw_target.apply(lambda x: int(math.ceil(x)))
-        df["restock_units"] = (
+        df["restock_quantity"] = (
             (df["target_stock"] - df["stock"]).clip(lower=0).astype("int64")
         )
         return df
