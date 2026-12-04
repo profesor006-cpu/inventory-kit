@@ -210,7 +210,24 @@ class InventoryData:
         if not products:
             return pd.DataFrame()
 
-        return pd.DataFrame.from_records(products)
+        df = pd.DataFrame.from_records(products)
+
+        # Statistics necesita unit_cost, lead_time_days y minimum_stock como columnas.
+        # En inventory residen dentro de attributes.
+        for name in ("unit_cost", "lead_time_days", "minimum_stock"):
+            if name in df.columns:
+                continue
+            values = []
+            for record in products:
+                attributes = self._parse_attributes(record.get("attributes"))
+                values.append(attributes.get(name))
+            df[name] = values
+
+        # Precios, costos y plazos deben ser numéricos
+        for name in ("unit_cost", "lead_time_days", "minimum_stock"):
+            df[name] = pd.to_numeric(df[name], errors="coerce")
+
+        return df
 
     def _events_to_dataframe(self, events: list) -> pd.DataFrame:
         if not isinstance(events, list):

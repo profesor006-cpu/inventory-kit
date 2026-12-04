@@ -6,7 +6,7 @@ from .models import EventType
 from .query import Filter
 
 import pandas as pd
-
+import math
 
 #Dia, semana, mess
 _FREQUENCIES = ("D", "W", "M")
@@ -30,8 +30,8 @@ _LOW_DEMAND_DAILY_THRESHOLD = 0.0
 
 class InventoryStatistics:
     def __init__(self, data: InventoryData) -> None:
-        #Nota: Para la tarea 10 se precisa: Guardar el InventoryData recibido en self._data.
-        pass
+        if not isinstance(data, InventoryData): raise TypeError("Se esperaba una instancia de InventoryData") 
+        self._data = data
 
     #Productos más vendidos del período, de mayor a menor cantidad vendida
     #De forma predeterminada es un "top 10"
@@ -236,27 +236,259 @@ class InventoryStatistics:
         evolution = self._merge_product_information(evolution)
         return evolution[["product_id", "name", "category", "timestamp", "type", "stock_change", "stock"]]
 
+# ----------------------------------------------------------------------
+# Análisis económico y reposición 
+# ----------------------------------------------------------------------
+
+    # Valor actual total del inventario: existencias * costo unitario (unit_cost)
+    # Ordenado de mayor a menor valor para ver donde está la mayor plata parada
     def inventory_value(self) -> pd.DataFrame:
-        pass
+        products = self._data.get_products()
 
-    def abc_analysis(self, start: str, end: str, a_threshold: float = 0.8, b_threshold: float = 0.95) -> pd.DataFrame:
-        pass
+        # Si no hay productos en el catálogo, devolvemos tabla vacía con tipos correctos
+        if products.empty:
+            return pd.DataFrame(
+                {
+                    "product_id": pd.Series(dtype="string"),
+                    "name": pd.Series(dtype="string"),
+                    "category": pd.Series(dtype="string"),
+                    "stock": pd.Series(dtype="int64"),
+                    "unit_cost": pd.Series(dtype="float64"),
+                    "inventory_value": pd.Series(dtype="float64"),
+                }
+            )
 
+        # Precisamos id, existencias y el costo unitario
+        self._require_columns(products, ["id", "stock", "unit_cost"])
+
+        # Si están los productos pero ninguno tiene costo informado, no podemos inventar números
+        if products["unit_cost"].isna().all():
+            raise InsufficientDataError(
+                "No se puede calcular el valor del inventario: ningún producto tiene unit_cost registrado."
+            )
+
+        # Calculamos el costo total por producto usando la función auxiliar
+        valued = self._calculate_inventory_cost(products)
+
+        # Ordenamos de mayor valor a menor valor (dejando sin costo al final); si empatan, por id
+        valued = valued.sort_values(
+            ["inventory_value", "product_id"],
+            ascending=[False, True],
+            na_position="last",
+        )
+
+        # Agregamos nombre y categoría para que el reporte sea legible
+        result = self._merge_product_information(valued)
+        return result[
+            ["product_id", "name", "category", "stock", "unit_cost", "inventory_value"]
+        ].reset_index(drop=True)
+
+
+    # Clasificación de Pareto (ABC) según los ingresos históricos que generó cada producto
+    # A: los que mueven el grueso del dinero (por defecto 80%)
+    # B: importancia intermedia (del 80% al 95%)
+    # C: el resto que aporta poco ingreso (último 5%)
+    def abc_analysis(
+        self,
+        start: str,
+        end: str,
+        a_threshold: float = 0.8,
+        b_threshold: float = 0.95,
+    ) -> pd.DataFrame:
+        # Los umbrales tienen que tener sentido lógico
+        if not (0 < a_threshold < b_threshold <= 1.0):
+            raise ValueError(
+                f"Umbrales ABC inválidos: a={a_threshold}, b={b_threshold}. Debe cumplirse 0 < a < b <= 1.0"
+            )
+
+        # Ventas del período seleccionado
+        sales = self._get_sales(start, end)
+
+        # Si no hubo ventas en ese rango, tabla vacía estructurada
+        if sales.empty:
+            return pd.DataFrame(
+                {
+                    "product_id": pd.Series(dtype="string"),
+                    "name": pd.Series(dtype="string"),
+                    "category": pd.Series(dtype="string"),
+                    "units_sold": pd.Series(dtype="int64"),
+                    "revenue": pd.Series(dtype="float64"),
+                    "cumulative_percentage": pd.Series(dtype="float64"),
+                    "abc_class": pd.Series(dtype="string"),
+                }
+            )
+
+        # Para sacar ingresos requerimos el precio unitario en los eventos
+        self._require_columns(sales, ["product_id", "quantity", "unit_price"])
+
+        # Si hay ventas pero no sabemos el precio de ninguna, no se puede calcular facturación
+        if sales["unit_price"].isna().all():
+            raise InsufficientDataError(
+                "No se puede realizar el análisis ABC: las ventas no contienen unit_price registrado."
+            )
+
+        # 1. Facturación por producto (unidades vendidas * precio unitario histórico)
+        revenue_df = self._calculate_revenue(sales)
+
+        # 2. Porcentaje individual y acumulado
+        cumulative_df = self._calculate_cumulative_percentage(revenue_df)
+
+        # 3. Asignación de categorías A, B y C
+        classified = self._classify_abc(cumulative_df, a_threshold, b_threshold)
+
+        # Agregamos los datos descriptivos de cada producto
+        result = self._merge_product_information(classified)
+        return result[
+            [
+                "product_id",
+                "name",
+                "category",
+                "units_sold",
+                "revenue",
+                "cumulative_percentage",
+                "abc_class",
+            ]
+        ].reset_index(drop=True)
+
+
+    # Estima el stock mínimo recomendado para no quebrar stock
+    # Fórmula: (Demanda diaria * Plazo de entrega del proveedor) + Stock de seguridad
     def minimum_stock(self, start: str, end: str, safety_days: int = 0) -> pd.DataFrame:
-        pass
+        if type(safety_days) is not int or safety_days < 0:
+            raise ValueError("safety_days debe ser un entero mayor o igual a 0")
 
-    def restock_recommendations(self, start: str, end: str, coverage_days: int, safety_days: int = 0) -> pd.DataFrame:
-        pass
+        products = self._data.get_products()
+        if products.empty:
+            return pd.DataFrame(
+                {
+                    "product_id": pd.Series(dtype="string"),
+                    "name": pd.Series(dtype="string"),
+                    "category": pd.Series(dtype="string"),
+                    "daily_demand": pd.Series(dtype="float64"),
+                    "lead_time_days": pd.Series(dtype="float64"),
+                    "reorder_point": pd.Series(dtype="Int64"),
+                }
+            )
 
+        # Necesitamos el plazo de reposición en el catálogo
+        self._require_columns(products, ["id", "lead_time_days"])
+
+        # Si nadie tiene plazo de entrega, no se puede estimar el punto de reposición
+        if products["lead_time_days"].isna().all():
+            raise InsufficientDataError(
+                "No se puede calcular el stock mínimo: ningún producto tiene lead_time_days registrado."
+            )
+
+        # Calculamos la demanda diaria histórica de cada producto
+        sales = self._get_sales(start, end)
+        demand = self._calculate_daily_demand(sales, start, end)
+
+        # Catálogo base con los plazos de entrega (conserva NaN si un producto no tiene plazo)
+        catalog = pd.DataFrame(
+            {
+                "product_id": products["id"].astype("string"),
+                "lead_time_days": pd.to_numeric(products["lead_time_days"], errors="coerce"),
+            }
+        ).drop_duplicates(subset="product_id")
+
+        # Cruzamos catálogo con demanda (los que no tuvieron ventas quedan con demanda 0)
+        merged = catalog.merge(
+            demand[["product_id", "daily_demand"]], on="product_id", how="left"
+        )
+        merged["daily_demand"] = merged["daily_demand"].fillna(0.0)
+
+        # Calculamos el punto de reposición sugerido en unidades enteras
+        reorder = self._calculate_reorder_point(merged, safety_days)
+
+        # Ordenamos por id fijo
+        reorder = reorder.sort_values("product_id")
+        result = self._merge_product_information(reorder)
+        return result[
+            [
+                "product_id",
+                "name",
+                "category",
+                "daily_demand",
+                "lead_time_days",
+                "reorder_point",
+            ]
+        ].reset_index(drop=True)
+
+
+    # Sugiere cuántas unidades comprar para cubrir X días de ventas futuras
+    # Fórmula: max(0, Stock objetivo - Stock actual)
+    # Siempre da números enteros no negativos (no podés comprar -5 tornillos)
+    def restock_recommendations(
+        self,
+        start: str,
+        end: str,
+        coverage_days: int,
+        safety_days: int = 0,
+    ) -> pd.DataFrame:
+        if type(coverage_days) is not int or coverage_days <= 0:
+            raise ValueError(
+                "coverage_days debe ser un entero estrictamente positivo (> 0)"
+            )
+        if type(safety_days) is not int or safety_days < 0:
+            raise ValueError("safety_days debe ser un entero mayor o igual a 0")
+
+        # Demanda diaria histórica
+        sales = self._get_sales(start, end)
+        demand = self._calculate_daily_demand(sales, start, end)
+
+        # Stock que tenemos disponible en este momento
+        current_stock = self._get_current_stock()
+
+        # Unimos existencias actuales con demanda diaria
+        merged = current_stock.merge(
+            demand[["product_id", "daily_demand"]], on="product_id", how="left"
+        )
+        merged["daily_demand"] = merged["daily_demand"].fillna(0.0)
+        merged["stock"] = merged["stock"].fillna(0).astype("int64")
+
+        # Calculamos stock objetivo y la cantidad recomendada a comprar
+        recommended = self._calculate_restock_quantity(merged, coverage_days, safety_days)
+
+        # Primero mostramos lo que más urge reponer (más unidades sugeridas)
+        recommended = recommended.sort_values(
+            ["restock_quantity", "product_id"], ascending=[False, True]
+        )
+        result = self._merge_product_information(recommended)
+        return result[
+            [
+                "product_id",
+                "name",
+                "category",
+                "stock",
+                "daily_demand",
+                "target_stock",
+                "restock_quantity",
+            ]
+        ].reset_index(drop=True)
+
+
+    # Comprueba que el DataFrame tenga las columnas necesarias; si falta alguna lanza InsufficientDataError
     def _require_columns(self, df: pd.DataFrame, columns: list[str]) -> None:
-        ##Nota: tarea10: que lance InsufficientDataError nombrando las columnas que faltan.
-        pass
+        missing = [col for col in columns if col not in df.columns]
+        if missing:
+            raise InsufficientDataError(
+                f"Faltan columnas requeridas en la fuente de datos: {missing}"
+            )
 
+
+    # Valida que las fechas de inicio y fin tengan formato correcto y que start <= end
     def _validate_period(self, start: str, end: str) -> None:
-        #Nota: Para la tarea 10 se precisa: Que lance ValueError si start/end no son fechas válidas o si start es posterior a end.
-        #Nota: Para la tarea 10 se precsa: El día de "end" se toma completo cuando viene sin hora (ej. "2026-01-31").
-        #Nota: (para t11) que acepte strings ISO con hora y zona horaria
-        pass
+        try:
+            start_ts = pd.to_datetime(start, utc=True)
+            end_ts = pd.to_datetime(end, utc=True)
+        except Exception as e:
+            raise ValueError(f"Formato de fecha inválido para start o end: {e}")
+        if pd.isna(start_ts) or pd.isna(end_ts):
+            raise ValueError("Las fechas start y end no pueden estar vacías")
+        if start_ts > end_ts:
+            raise ValueError(
+                f"Período inválido: start ({start!r}) no puede ser posterior a end ({end!r})"
+            )
 
     #Ventas del periodo: Salidas de stock cuyo motivo es sale
     #Perdidas y ajustes no cuentan
@@ -468,23 +700,89 @@ class InventoryStatistics:
         average = stock.groupby("product_id", as_index=False).agg(average_stock=("stock", "mean"))
         return average
 
+    # Ingresos totales por producto sumando (cantidad * precio de venta histórico)
     def _calculate_revenue(self, sales: pd.DataFrame) -> pd.DataFrame:
-        pass
+        work = sales.copy()
+        work["product_id"] = work["product_id"].astype("string")
+        work["unit_price"] = pd.to_numeric(work["unit_price"], errors="coerce").fillna(0.0)
+        work["line_revenue"] = work["quantity"] * work["unit_price"]
+        grouped = work.groupby("product_id", as_index=False).agg(
+            units_sold=("quantity", "sum"),
+            revenue=("line_revenue", "sum"),
+        )
+        grouped["units_sold"] = grouped["units_sold"].astype("int64")
+        return grouped
 
+    # Multiplica existencias de cada producto por su costo unitario (conserva NaN si falta unit_cost)
     def _calculate_inventory_cost(self, products: pd.DataFrame) -> pd.DataFrame:
-        pass
+        df = products.copy()
+        df["product_id"] = df["id"].astype("string")
+        df["stock"] = df["stock"].fillna(0).astype("int64")
+        df["unit_cost"] = pd.to_numeric(df["unit_cost"], errors="coerce")
+        df["inventory_value"] = df["stock"] * df["unit_cost"]
+        return df[["product_id", "stock", "unit_cost", "inventory_value"]]
 
+    # Calcula el aporte relativo y el porcentaje acumulado (0..100) para el análisis ABC
     def _calculate_cumulative_percentage(self, revenue: pd.DataFrame) -> pd.DataFrame:
-        pass
+        df = revenue.sort_values(["revenue", "product_id"], ascending=[False, True]).copy()
+        total = df["revenue"].sum()
+        if total <= 0:
+            df["share"] = 0.0
+            df["cumulative_share"] = 0.0
+            df["cumulative_percentage"] = 0.0
+            return df
 
-    def _classify_abc(self, revenue: pd.DataFrame, a_threshold: float, b_threshold: float) -> pd.DataFrame:
-        pass
+        df["share"] = df["revenue"] / total
+        df["cumulative_share"] = df["share"].cumsum()
+        df["cumulative_percentage"] = (df["cumulative_share"] * 100).round(2)
+        return df
 
+    # Asigna la clase A, B o C según el acumulado previo y los umbrales
+    def _classify_abc(
+        self, revenue: pd.DataFrame, a_threshold: float, b_threshold: float
+    ) -> pd.DataFrame:
+        df = revenue.copy()
+        if "cumulative_share" not in df.columns:
+            df = self._calculate_cumulative_percentage(df)
+
+        prev_cumulative = df["cumulative_share"].shift(1).fillna(0.0)
+        categories = []
+        for prev in prev_cumulative:
+            if prev < a_threshold:
+                categories.append("A")
+            elif prev < b_threshold:
+                categories.append("B")
+            else:
+                categories.append("C")
+        df["abc_class"] = categories
+        return df
+
+    # Punto de reposición sugerido: ceil(demanda diaria * (lead_time + safety_days)); pd.NA si falta lead_time
     def _calculate_reorder_point(self, demand: pd.DataFrame, safety_days: int) -> pd.DataFrame:
-        pass
+        df = demand.copy()
+        raw_reorder = (df["daily_demand"] * df["lead_time_days"]) + (
+            df["daily_demand"] * safety_days
+        )
+        df["reorder_point"] = pd.Series(
+            [int(math.ceil(x)) if pd.notna(x) else pd.NA for x in raw_reorder],
+            index=df.index,
+            dtype="Int64",
+        )
+        return df
 
-    def _calculate_restock_quantity(self, demand: pd.DataFrame, coverage_days: int, safety_days: int) -> pd.DataFrame:
-        pass
+    # Calcula stock objetivo y unidades a reponer: max(0, ceil(objetivo - actual))
+    def _calculate_restock_quantity(
+        self, demand: pd.DataFrame, coverage_days: int, safety_days: int
+    ) -> pd.DataFrame:
+        df = demand.copy()
+        raw_target = (df["daily_demand"] * coverage_days) + (
+            df["daily_demand"] * safety_days
+        )
+        df["target_stock"] = raw_target.apply(lambda x: int(math.ceil(x)))
+        df["restock_quantity"] = (
+            (df["target_stock"] - df["stock"]).clip(lower=0).astype("int64")
+        )
+        return df
 
     #-----Funciones auxiliares-----
     #Comprueba que el limite sea un entero positivo
