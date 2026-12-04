@@ -37,5 +37,5 @@ class InvalidSortError(ValueError):
 
 
 class InsufficientDataError(ValueError):
-    """Se lanza en el módulo estadístico cuando la fuente no posee los atributos requeridos (costos, precios, etc.)."""
+    """Se lanza cuando la fuente de datos no posee columnas o atributos requeridos para validar o calcular métricas."""
     pass
