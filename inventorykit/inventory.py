@@ -465,7 +465,10 @@ class Inventory:
 
 
     def stock_at(self, id: str, timestamp: str) -> int:
-        pass
+        id = self._validate_text(id, "id")
+        if not self._storage._product_exists(id):
+            raise ProductNotFoundError(f"El producto de id: {id} nunca existió")
+        return self._storage._get_stock_at(id, timestamp)
 
    
     def adjust_stock(self, id: str, actual_quantity: int) -> InventoryEvent | None:

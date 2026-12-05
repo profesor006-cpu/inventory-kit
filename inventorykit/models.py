@@ -1,4 +1,5 @@
 #Clases que le presentamos al usuario (Product, InventoryEvent)
+from copy import deepcopy
 
 #Los tipos de evento como constante
 class EventType:
@@ -36,7 +37,7 @@ class Product:
                 and self.attributes == other.attributes)
 
     def to_dict(self) -> dict:
-        pass
+        return deepcopy(vars(self))
 
 class InventoryEvent:
     def __init__(self, id, product_id, type, quantity, timestamp, attributes=None):
@@ -55,7 +56,7 @@ class InventoryEvent:
         if not isinstance(other, InventoryEvent):
             return NotImplemented
         return (self.id == other.id and self.product_id == other.product_id and self.type == other.type and self.quantity == other.quantity
-                and self.timestamp == other.timestamp)
+                and self.timestamp == other.timestamp and self.attributes == other.attributes)
 
     def to_dict(self) -> dict:
-        pass
+        return deepcopy(vars(self))

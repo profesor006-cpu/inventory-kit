@@ -145,6 +145,24 @@ class InventoryData:
         self._mapping = None
         self._kind = None
         self._records_path = None
+        self._sources = None
+        self._complete_history = False
+
+    @classmethod
+    def from_sources(cls, products: InventoryData, events: InventoryData, *,
+                     complete_history: bool = False) -> InventoryData:
+        """Combina dos fuentes externas. complete_history declara un historial desde saldo cero."""
+        if not isinstance(products, cls) or products._kind != "products":
+            raise ValueError("Se requiere una fuente externa de productos")
+        if not isinstance(events, cls) or events._kind not in ("events", "sales"):
+            raise ValueError("Se requiere una fuente externa de eventos o ventas")
+        if type(complete_history) is not bool or (complete_history and events._kind != "events"):
+            raise ValueError("Solo un historial completo de eventos permite reconstruir stock")
+        instance = cls()
+        instance._sources = (products, events)
+        instance._source = "combined"
+        instance._complete_history = complete_history
+        return instance
 
     @classmethod
     def from_inventory(cls, inventory: Inventory) -> InventoryData:
@@ -231,8 +249,12 @@ class InventoryData:
         filter: Filter | None = None,
         projection: Projection | None = None
     ) -> pd.DataFrame:
+        if self._sources is not None:
+            return self._sources[0].get_products(filter, projection)
         if self._inventory is not None:
             products = self._query_inventory_products(filter, projection)
+            if projection is not None and projection.to_dict():
+                return self._projected_rows(products, projection)
             return self._products_to_dataframe(products)
 
         if self._df is not None:
@@ -250,8 +272,12 @@ class InventoryData:
         filter: Filter | None = None,
         projection: Projection | None = None
     ) -> pd.DataFrame:
+        if self._sources is not None:
+            return self._sources[1].get_events(filter, projection)
         if self._inventory is not None:
             events = self._query_inventory_events(filter, projection)
+            if projection is not None and projection.to_dict():
+                return self._projected_rows(events, projection)
             return self._events_to_dataframe(events)
 
         if self._df is not None:
@@ -264,16 +290,71 @@ class InventoryData:
 
         raise RuntimeError("No hay una fuente de datos conectada")
 
+    @staticmethod
+    def _projected_rows(rows, projection):
+        fields = projection.to_dict()
+        columns = list(fields) if 1 in fields.values() else None
+        df = pd.DataFrame.from_records(rows, columns=columns)
+        if "timestamp" in df.columns:
+            df["timestamp"] = pd.to_datetime(df["timestamp"].map(lambda value: pd.to_datetime(value, utc=True)), utc=True)
+        return df
+
+    def _has_event_source(self):
+        return (self._inventory is not None or self._sources is not None
+                or self._kind in ("events", "sales"))
+
+    def _history_inputs(self):
+        if self._inventory is not None:
+            products = self._products_to_dataframe(self._inventory.find(include_inactive=True))
+            return products, self.get_events()
+        kind = self._sources[1]._kind if self._sources is not None else self._kind
+        if kind != "events":
+            raise InsufficientDataError("Se requiere un historial completo de movimientos")
+        products, events = self.get_products(), self.get_events()
+        self._validate_schema(events, "events")
+        if self._sources is not None:
+            self._validate_references(products, events)
+        ids = set(events["product_id"].astype(str))
+        if "id" in products.columns:
+            ids.update(products["id"].astype(str))
+        created = set(events.loc[events["type"] == EventType.PRODUCT_CREATED, "product_id"].astype(str))
+        if not self._complete_history and not ids.issubset(created):
+            raise InsufficientDataError("No se conoce el saldo inicial de todos los productos")
+        return products, events
+
     def get_stock_at(
         self,
         timestamp: str,
         filter: Filter | None = None
     ) -> pd.DataFrame:
-        # Pendiente de aclarar la integración con Inventory.stock_at,
-        # que necesita id y timestamp.
-        pass
+        cutoff = pd.to_datetime(timestamp, utc=True)
+        if not isinstance(cutoff, pd.Timestamp) or pd.isna(cutoff):
+            raise ValueError("Timestamp inválido")
+        products, events = self._history_inputs()
+        ids = set(products["id"].astype(str)) if "id" in products.columns else set()
+        balances = pd.Series(dtype="int64")
+        if not events.empty:
+            ids.update(events["product_id"].astype(str))
+            signs = {EventType.STOCK_RECEIVED: 1, EventType.STOCK_ADJUSTED_IN: 1,
+                     EventType.STOCK_REMOVED: -1, EventType.STOCK_ADJUSTED_OUT: -1}
+            selected = events.loc[pd.to_datetime(events["timestamp"], utc=True) <= cutoff]
+            quantities = selected["quantity"] * selected["type"].map(signs).fillna(0)
+            balances = quantities.groupby(selected["product_id"].astype(str)).sum()
+        result = pd.DataFrame({"id": pd.Series(sorted(ids), dtype="string")})
+        if "id" in products.columns:
+            catalog = products.drop(columns=["stock"], errors="ignore").copy()
+            catalog["id"] = catalog["id"].astype("string")
+            result = result.merge(catalog, on="id", how="left")
+        result["stock"] = result["id"].map(balances).fillna(0).astype("int64")
+        if (result["stock"] < 0).any():
+            raise InsufficientDataError("El historial contiene un saldo negativo")
+        return self._filter_dataframe(result, filter).reset_index(drop=True)
 
     def clean(self) -> None:
+        if self._sources is not None:
+            for source in self._sources:
+                source.clean()
+            return
         if self._inventory is not None and self._df is None:
             return
 
@@ -300,6 +381,17 @@ class InventoryData:
     def validate(self) -> dict:
         errors: list[str] = []
         warnings: list[str] = []
+
+        if self._sources is not None:
+            reports = [source.validate() for source in self._sources]
+            errors = [error for report in reports for error in report["errors"]]
+            warnings = [warning for report in reports for warning in report["warnings"]]
+            try:
+                self._validate_references(self.get_products(), self.get_events())
+            except (InsufficientDataError, ValueError) as exc:
+                errors.append(str(exc))
+            return {"valid": not errors, "errors": errors, "warnings": warnings,
+                    "row_count": sum(report["row_count"] for report in reports)}
 
         if self._inventory is not None:
             try:
@@ -401,7 +493,10 @@ class InventoryData:
         }
 
     def refresh(self) -> None:
-        if self._source == "csv":
+        if self._sources is not None:
+            for source in self._sources:
+                source.refresh()
+        elif self._source == "csv":
             df = self._load_csv(self._path)
             df = self._rename_columns(df, self._mapping)
             self._df = df
@@ -536,7 +631,7 @@ class InventoryData:
 
         # El formato común pide la fecha como datetime (en sqlite es texto)
         if "timestamp" in df.columns:
-            df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True)
+            df["timestamp"] = pd.to_datetime(df["timestamp"].map(lambda value: pd.to_datetime(value, utc=True)), utc=True)
 
         return df
 
@@ -1069,7 +1164,8 @@ class InventoryData:
 
         if operator == "$eq":
             if operand is None:
-                return series.isna().astype(bool)
+                nulls = series.isna().astype(bool)
+                return nulls & exists_mask if field.startswith("attributes.") else nulls
             target = self._coerce_operand_for_series(series, operand)
             if target is _MISSING:
                 return pd.Series(False, index=df.index, dtype=bool)

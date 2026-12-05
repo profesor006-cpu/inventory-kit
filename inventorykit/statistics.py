@@ -262,6 +262,8 @@ class InventoryStatistics:
         self._require_columns(products, ["id", "stock", "unit_cost"])
 
         # Si están los productos pero ninguno tiene costo informado, no podemos inventar números
+        if products["stock"].isna().all():
+            raise InsufficientDataError("No se conoce el stock de ningún producto")
         if products["unit_cost"].isna().all():
             raise InsufficientDataError(
                 "No se puede calcular el valor del inventario: ningún producto tiene unit_cost registrado."
@@ -321,10 +323,10 @@ class InventoryStatistics:
         # Para sacar ingresos requerimos el precio unitario en los eventos
         self._require_columns(sales, ["product_id", "quantity", "unit_price"])
 
-        # Si hay ventas pero no sabemos el precio de ninguna, no se puede calcular facturación
-        if sales["unit_price"].isna().all():
+        # El ABC necesita ingresos completos para que el total y los porcentajes sean válidos.
+        if pd.to_numeric(sales["unit_price"], errors="coerce").isna().any():
             raise InsufficientDataError(
-                "No se puede realizar el análisis ABC: las ventas no contienen unit_price registrado."
+                "No se puede realizar el análisis ABC: existen ventas sin precio unitario."
             )
 
         # 1. Facturación por producto (unidades vendidas * precio unitario histórico)
@@ -444,7 +446,7 @@ class InventoryStatistics:
             demand[["product_id", "daily_demand"]], on="product_id", how="left"
         )
         merged["daily_demand"] = merged["daily_demand"].fillna(0.0)
-        merged["stock"] = merged["stock"].fillna(0).astype("int64")
+        merged["stock"] = pd.to_numeric(merged["stock"], errors="coerce").astype("Int64")
 
         # Calculamos stock objetivo y la cantidad recomendada a comprar
         recommended = self._calculate_restock_quantity(merged, coverage_days, safety_days)
@@ -494,22 +496,26 @@ class InventoryStatistics:
     #Perdidas y ajustes no cuentan
     def _get_sales(self, start: str, end: str) -> pd.DataFrame:
         self._validate_period(start, end)
+        if not self._data._has_event_source():
+            raise InsufficientDataError("La fuente no contiene movimientos ni ventas")
         #Limites del peroodo en UTC (el final es exclusivo).
         start_ts, end_ts = self._period_bounds(start, end)
         events = self._data.get_events(Filter({"type": EventType.STOCK_REMOVED}))
         #Si no hay ninguna salida de stock, no hay ventas: tabla vacía con las columnas correctas.
         if events.empty:
             return self._empty_events()
-        self._require_columns(events, ["id", "product_id", "timestamp", "type", "quantity", "reason"])
-        #Si hay salidas pero ninguna tiene motivo, no hay forma de distinguir ventas de perdidas
-        if len(events) > 0 and events["reason"].isna().all():
-            raise InsufficientDataError( "No se pueden calcular ventas: ninguna salida de stock tiene el motivo (reason) registrado.")
+        self._require_columns(events, ["id", "product_id", "timestamp", "type", "quantity"])
         #Pasamos la fecha a datetime UTC
         timestamps = pd.to_datetime(events["timestamp"], utc=True)
-        #Motivo en minusculas y sin espacios, para que "Sale " cuente como "sale".
-        reasons = events["reason"].astype("string").str.strip().str.lower()
         #Eventos dentro del período
         in_period = (timestamps >= start_ts) & (timestamps < end_ts)
+        if not in_period.any():
+            return self._empty_events()
+        self._require_columns(events, ["reason"])
+        #Motivo en minusculas y sin espacios, para que "Sale " cuente como "sale".
+        reasons = events["reason"].astype("string").str.strip().str.lower()
+        if (reasons[in_period].isna() | reasons[in_period].eq("")).any():
+            raise InsufficientDataError("Hay salidas sin motivo registrado en el período")
         #Eventos que son salidas de stock con motivo "sale"
         is_sale = (events["type"] == EventType.STOCK_REMOVED) & (reasons == _SALE_REASON).fillna(False)
         mask = (in_period & is_sale).astype(bool)
@@ -524,6 +530,8 @@ class InventoryStatistics:
     #Movimientos de stock del periodo; entradas, salidas, ajustes
     def _get_movements(self, start: str, end: str) -> pd.DataFrame:
         self._validate_period(start, end)
+        if not self._data._has_event_source():
+            raise InsufficientDataError("La fuente no contiene movimientos")
         start_ts, end_ts = self._period_bounds(start, end)
         events = self._data.get_events(Filter({"type": {"$in": list(_MOVEMENT_TYPES)}}))
         #Si no hay ningún movimiento, tabla vacía con las columnas correctas.
@@ -572,7 +580,7 @@ class InventoryStatistics:
     #PD: Prods sin movs ant no aparecen (stock inicial 0)
     def _get_initial_stock(self, start: str) -> pd.DataFrame:
         start_ts = pd.to_datetime(start, utc=True)
-        events = self._data.get_events(Filter({"type": {"$in": list(_MOVEMENT_TYPES)}}))
+        _, events = self._data._history_inputs()
         #No hay movimiento -> No hay saldo anterior -> Tabla vacia
         if events.empty:
             return pd.DataFrame({
@@ -704,7 +712,7 @@ class InventoryStatistics:
     def _calculate_revenue(self, sales: pd.DataFrame) -> pd.DataFrame:
         work = sales.copy()
         work["product_id"] = work["product_id"].astype("string")
-        work["unit_price"] = pd.to_numeric(work["unit_price"], errors="coerce").fillna(0.0)
+        work["unit_price"] = pd.to_numeric(work["unit_price"], errors="coerce")
         work["line_revenue"] = work["quantity"] * work["unit_price"]
         grouped = work.groupby("product_id", as_index=False).agg(
             units_sold=("quantity", "sum"),
@@ -717,7 +725,7 @@ class InventoryStatistics:
     def _calculate_inventory_cost(self, products: pd.DataFrame) -> pd.DataFrame:
         df = products.copy()
         df["product_id"] = df["id"].astype("string")
-        df["stock"] = df["stock"].fillna(0).astype("int64")
+        df["stock"] = pd.to_numeric(df["stock"], errors="coerce").astype("Int64")
         df["unit_cost"] = pd.to_numeric(df["unit_cost"], errors="coerce")
         df["inventory_value"] = df["stock"] * df["unit_cost"]
         return df[["product_id", "stock", "unit_cost", "inventory_value"]]
@@ -727,10 +735,7 @@ class InventoryStatistics:
         df = revenue.sort_values(["revenue", "product_id"], ascending=[False, True]).copy()
         total = df["revenue"].sum()
         if total <= 0:
-            df["share"] = 0.0
-            df["cumulative_share"] = 0.0
-            df["cumulative_percentage"] = 0.0
-            return df
+            raise InsufficientDataError("El análisis ABC requiere ingresos totales positivos")
 
         df["share"] = df["revenue"] / total
         df["cumulative_share"] = df["share"].cumsum()
@@ -780,7 +785,7 @@ class InventoryStatistics:
         )
         df["target_stock"] = raw_target.apply(lambda x: int(math.ceil(x)))
         df["restock_quantity"] = (
-            (df["target_stock"] - df["stock"]).clip(lower=0).astype("int64")
+            (df["target_stock"] - df["stock"]).clip(lower=0).astype("Int64")
         )
         return df
 

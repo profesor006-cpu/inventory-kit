@@ -1,5 +1,6 @@
 import sqlite3
 import json
+from datetime import datetime, timezone
 from typing import Any
 from .query import Filter, Projection, Sort, _QueryCompiler
 
@@ -159,7 +160,7 @@ class SQLiteStorage:
                                     WHERE product_id = ?
                                     ORDER BY id;""", (product_id,))
         resultado = cursor.fetchall()
-        return resultado
+        return sorted(resultado, key=lambda row: (self._utc_timestamp(row[4]), row[0]))
 
     def _deactivate_product(self, product_id: str) -> int:
         cursor = self.conn.execute("""UPDATE products
@@ -335,24 +336,88 @@ class SQLiteStorage:
 
         return cursor.rowcount
 
+    @staticmethod
+    def _utc_timestamp(value) -> datetime:
+        if isinstance(value, str):
+            value = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if not isinstance(value, datetime):
+            raise ValueError("Timestamp inválido")
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
+
+    @staticmethod
+    def _stock_delta(event_type: str, quantity: int) -> int:
+        if event_type in ("STOCK_RECEIVED", "STOCK_ADJUSTED_IN"):
+            return quantity
+        if event_type in ("STOCK_REMOVED", "STOCK_ADJUSTED_OUT"):
+            return -quantity
+        return 0
+
     # Devuelve el stock de un producto en un momento específico.
     def _get_stock_at(self, product_id: str, timestamp: str) -> int:
-        pass
+        cutoff = self._utc_timestamp(timestamp)
+        return sum(self._stock_delta(row[2], row[3]) for row in self._get_history(product_id)
+                   if self._utc_timestamp(row[4]) <= cutoff)
 
     # Devuelve el historial de stock de un producto entre dos fechas.
     def _get_stock_history(self, product_id: str, start: str, end: str) -> list[dict]:
-        pass
+        start, end = self._utc_timestamp(start), self._utc_timestamp(end)
+        if end < start:
+            raise ValueError("Período inválido")
+        stock = 0
+        result = []
+        for row in self._get_history(product_id):
+            timestamp = self._utc_timestamp(row[4])
+            if timestamp > end:
+                break
+            stock += self._stock_delta(row[2], row[3])
+            if timestamp >= start:
+                result.append({"id": row[0], "product_id": product_id,
+                               "timestamp": row[4], "type": row[2], "stock": stock})
+        return result
 
     # Ejecuta una consulta SQL con parámetros y devuelve el cursor.
     def _execute_query(self, sql: str, parameters: list) -> sqlite3.Cursor:
         return self.conn.execute(sql, parameters)
 
-    # Migración de esquema: asegura que bases SQLite previas tengan la columna attributes en events.
+    # Migra tanto los atributos como las restricciones de los nuevos ajustes.
     def _migrate_schema(self) -> None:
-        columns = {
-            row[1] for row in self.conn.execute("PRAGMA table_info(events)").fetchall()
-        }
-        if "attributes" not in columns:
-            self.conn.execute(
-                "ALTER TABLE events ADD COLUMN attributes TEXT NOT NULL DEFAULT '{}'"
-            )
+        def needs_migration():
+            columns = {row[1] for row in self.conn.execute("PRAGMA table_info(events)")}
+            schema = self.conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'events'"
+            ).fetchone()[0]
+            return columns, ("attributes" not in columns or
+                             "STOCK_ADJUSTED_IN" not in schema or
+                             "STOCK_ADJUSTED_OUT" not in schema)
+
+        if not needs_migration()[1]:
+            return
+        self._begin_write()
+        try:
+            columns, required = needs_migration()
+            if required:
+                indexes = [row[0] for row in self.conn.execute(
+                    "SELECT sql FROM sqlite_master WHERE type = 'index' "
+                    "AND tbl_name = 'events' AND sql IS NOT NULL"
+                )]
+                count = self.conn.execute("SELECT COUNT(*) FROM events").fetchone()[0]
+                self.conn.execute("ALTER TABLE events RENAME TO events_legacy")
+                self._create_tables()
+                attributes = "attributes" if "attributes" in columns else "'{}'"
+                self.conn.execute(
+                    "INSERT INTO events (id, product_id, type, quantity, timestamp, attributes) "
+                    f"SELECT id, product_id, type, quantity, timestamp, {attributes} FROM events_legacy"
+                )
+                if self.conn.execute("SELECT COUNT(*) FROM events").fetchone()[0] != count:
+                    raise sqlite3.IntegrityError("Migración incompleta")
+                self.conn.execute("DROP TABLE events_legacy")
+                for index in indexes:
+                    self.conn.execute(index)
+                if self.conn.execute("PRAGMA foreign_key_check").fetchone() is not None:
+                    raise sqlite3.IntegrityError("Referencias inválidas durante la migración")
+            self._commit()
+        except BaseException:
+            self._rollback()
+            raise
