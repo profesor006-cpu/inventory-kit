@@ -856,7 +856,7 @@ class DemoSession:
             with Inventory(":memory:") as inv:
                 self._seed(inv)
                 if method=="update":
-                    real=inv.update_one(Filter({"id":args[0]}),{"$set":args[1]})
+                    real=inv.update_one(Filter({"id":args[0]}),inventory_changes(args[1]))
                 elif method=="batch":
                     action,items=args
                     real=getattr(inv,action)(deepcopy(items))
@@ -1011,6 +1011,19 @@ class DemoStatistics:
         return d.sort_values("restock_quantity",ascending=False)
 
 
+def inventory_changes(changes):
+    fields={}
+    attributes={}
+    for key,value in changes.items():
+        if key in ("name","category","description"):
+            fields[key]=value
+        elif key.startswith("attributes.") and key.split(".",1)[1]:
+            attributes[key.split(".",1)[1]]=value
+        else:
+            raise ValueError(f"Campo no editable: {key}")
+    if attributes: fields["$set"]=attributes
+    return fields
+
 class Backend:
     def __init__(self, inventory, demo, *, sample_allowed=True):
         self.inventory=inventory
@@ -1081,7 +1094,7 @@ class Backend:
     def update(self,pid,changes):
         if self.demo: return self.inventory.update(pid,changes)
         from inventorykit import Filter
-        result=self.inventory.update_one(Filter({"id":pid}),{"$set":changes})
+        result=self.inventory.update_one(Filter({"id":pid}),inventory_changes(changes))
         self._product_cache.clear(); self._event_cache=None
         return result
 

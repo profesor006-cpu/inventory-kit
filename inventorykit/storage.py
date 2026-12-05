@@ -178,7 +178,8 @@ class SQLiteStorage:
             projection=projection,
             sort=sort,
             limit=limit,
-            skip=skip
+            skip=skip,
+            include_inactive=include_inactive
         )
 
         cursor = self._execute_query(sql, params)

@@ -271,33 +271,6 @@ class Inventory:
             raise ProductNotFoundError("El producto no existe en la base de datos.")  
         return self._storage._calculate_stock(id)
     
-    """
-    def get_one(self, id: str) -> Product:
-        id = self._validate_text(id, "id")
-        #El get solo devuelve productos activos
-        row = self._storage._get_product(id)
-        if row is None: #No existe en la BD un producto con ese id
-            raise ProductNotFoundError(f"El producto de id: {id} no existe")
-        return self._row_to_product(row)
-    """
-
-    def delete_one(self, id: str) -> InventoryEvent:
-        id = self._validate_text(id, "id")
-        self._storage._begin_write()
-        res = self._storage._get_product(id)
-        try:
-            self._require_product(id)
-            if self._storage._calculate_stock(id) > 0:
-                        raise StockLeftError(f"El producto {id!r} todavía tiene stock")
-            self._storage._deactivate_product(id)
-            event_id = self._storage._insert_event(id, EventType.PRODUCT_DELETED, 0)
-            self._storage._commit()
-        except BaseException:
-            self._storage._rollback()
-            raise
-        return self._row_to_event(self._storage._get_event(event_id))
-
-                   
     def history(self, id: str) -> list[InventoryEvent]:
         id = self._validate_text(id, "id")
         if not self._storage._product_exists(id):
@@ -471,6 +444,8 @@ class Inventory:
     # Actualiza todos los productos que coincidan con el filtro, dentro de una única transacción.
     def update_many(self, filter: Filter, changes: dict) -> int:
         self._validate_query(filter, None, None)
+        if filter is None or not filter.to_dict():
+            raise InvalidFilterError("update_many requiere un filtro explícito y no vacío")
         self._validate_update(changes)
 
         def operation():
@@ -528,9 +503,10 @@ class Inventory:
             minimum = product.attributes["minimum_stock"]
             current = self._storage._calculate_stock(product.id)
 
-            if current <= minimum:
+            if current < minimum:
                 result.append({
-                    "product": product,
+                    "id": product.id,
+                    "name": product.name,
                     "stock": current,
                     "minimum_stock": minimum
                 })
@@ -619,57 +595,6 @@ class Inventory:
         if type(skip) is not int or skip < 0:
             raise ValueError("Skip inválido")
 
-# -------------------------------------------------------------------------
-# Métodos reservados para fases posteriores
-# -------------------------------------------------------------------------
-
-    def stock_at(self, id: str, timestamp: str) -> int:
-        pass
-
-    def adjust_stock(self, id: str, actual_quantity: int) -> InventoryEvent | None:
-        id = self._validate_text(id, "id")
-        self._validate_stock_adjustment(actual_quantity)
-        return self._adjust_stock_internal(id, actual_quantity)
-
-    def set_minimum_stock(self, id: str, quantity: int) -> Product:
-        id = self._validate_text(id, "id")
-
-        if type(quantity) is not int or quantity < 0:
-            raise ValueError("El stock mínimo debe ser un entero mayor o igual a cero.")
-
-        product = self.get_one(id)
-        attributes = dict(product.attributes)
-        attributes["minimum_stock"] = quantity
-
-        self._storage.conn.execute(
-            "UPDATE products SET attributes = ? WHERE id = ? AND active = 1",
-            (json.dumps(attributes), id)
-        )
-
-        return self.get_one(id)
-
-    def low_stock(self) -> list[dict]:
-        products = self._storage._list_products()
-        result = []
-
-        for row in products:
-            product = self._row_to_product(row)
-
-            if "minimum_stock" not in product.attributes:
-                continue
-
-            minimum = product.attributes["minimum_stock"]
-            current = self._storage._calculate_stock(product.id)
-
-            if current <= minimum:
-                result.append({
-                    "product": product,
-                    "stock": current,
-                    "minimum_stock": minimum
-                })
-
-        return result
-
     # Valida los campos y atributos permitidos antes de realizar una actualización.
     def _validate_update(self, changes: dict) -> None:
         if type(changes) is not dict:
@@ -738,10 +663,6 @@ class Inventory:
             and not unset_attributes
         ):
             raise ValueError("Debe especificar al menos un cambio efectivo")
-
-    def _validate_pagination(self, limit: int | None, skip: int) -> None:
-        pass
-   
 
     def _validate_stock_adjustment(self, actual_quantity: int) -> None:
         if type(actual_quantity) is not int or actual_quantity < 0:
