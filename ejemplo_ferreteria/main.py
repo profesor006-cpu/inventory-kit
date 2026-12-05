@@ -36,6 +36,8 @@ NOMBRES_EVENTO = {
     EventType.PRODUCT_DELETED: "Producto eliminado",
     EventType.STOCK_RECEIVED: "Entrada de stock",
     EventType.STOCK_REMOVED: "Salida de stock",
+    EventType.STOCK_ADJUSTED_IN: "Ajuste de entrada",
+    EventType.STOCK_ADJUSTED_OUT: "Ajuste de salida",
 }
 
 #EXP: Datos para la opción 9
@@ -88,7 +90,7 @@ def opcion_registrar(inv):
             break
         valor = pedir_texto(f"Valor de {clave}: ")
         atributos[clave] = valor
-    producto = inv.add(codigo, nombre, category=categoria, description=descripcion, attributes=atributos)
+    producto = inv.add_one(codigo, nombre, category=categoria, description=descripcion, attributes=atributos)
     print(f"Producto registrado: {producto.name} ({producto.id}). Stock inicial: 0")
 
 def opcion_recibir(inv):
@@ -96,7 +98,7 @@ def opcion_recibir(inv):
     cantidad = pedir_entero("Cantidad que ingresa: ")
     if cantidad is None:
         return
-    inv.receive(codigo, cantidad)
+    inv.receive_one(codigo, cantidad)
     print(f"Entrada registrada. Stock actual: {inv.stock(codigo)}")
 
 def opcion_retirar(inv):
@@ -105,7 +107,7 @@ def opcion_retirar(inv):
     if cantidad is None:
         return
     #Si no alcanza el stock, la biblioteca lanza InsufficientStockError y no guarda nada.
-    inv.remove(codigo, cantidad)
+    inv.remove_one(codigo, cantidad)
     print(f"Salida registrada. Stock actual: {inv.stock(codigo)}")
 
 def opcion_consultar_stock(inv):
@@ -114,7 +116,7 @@ def opcion_consultar_stock(inv):
 
 def opcion_ver_producto(inv):
     codigo = pedir_texto("Código del producto: ")
-    producto = inv.get(codigo)
+    producto = inv.get_one(codigo)
     print(f"Código:      {producto.id}")
     print(f"Nombre:      {producto.name}")
     print(f"Categoría:   {producto.category or '-'}")
@@ -123,12 +125,12 @@ def opcion_ver_producto(inv):
     print(f"Stock:       {inv.stock(producto.id)}")
 
 def opcion_listar(inv):
-    productos = inv.list_products()
+    productos = inv.find()
     if not productos:
         print("No hay productos registrados.")
         return
     for producto in productos:
-        print(f"{producto.id:<12} {producto.name:<25} stock: {inv.stock(producto.id)}")
+        print(f"{producto['id']:<12} {producto['name']:<25} stock: {producto['stock']}")
 
 def opcion_historial(inv):
     codigo = pedir_texto("Código del producto: ")
@@ -144,7 +146,7 @@ def opcion_eliminar(inv):
         print("Operación cancelada.")
         return
     #La biblioteca solo permite eliminar productos con stock 0.
-    inv.delete(codigo)
+    inv.delete_one(codigo)
     print("Producto eliminado.")
 
 def opcion_cargar_datos_de_prueba(inv):
@@ -153,13 +155,13 @@ def opcion_cargar_datos_de_prueba(inv):
     cargados = 0
     for codigo, nombre, categoria, ubicacion, entrada, salida in DATOS_DE_PRUEBA:
         try:
-            inv.add(codigo, nombre, category=categoria, attributes={"ubicacion": ubicacion})
+            inv.add_one(codigo, nombre, category=categoria, attributes={"ubicacion": ubicacion})
         except ProductAlreadyExistsError:
             #Si el código ya existe (los datos ya se cargaron antes), se salta ese producto y no se repiten sus movimientos, así que se puede apretar 9 varias veces sin romper nada.
             print(f"  {codigo}: ya existía, se omite")
             continue
-        inv.receive(codigo, entrada)
-        inv.remove(codigo, salida)
+        inv.receive_one(codigo, entrada)
+        inv.remove_one(codigo, salida)
         cargados += 1
         print(f"  {codigo}: {nombre} (stock {inv.stock(codigo)})")
     print(f"Datos de prueba cargados: {cargados} productos nuevos.")

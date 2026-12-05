@@ -13,7 +13,7 @@ from .exceptions import (
 )
 from .inventory import Inventory
 from .models import EventType
-from .query import Filter, Projection
+from .query import Filter, Projection, _QueryCompiler
 
 _VALID_KINDS = ("products", "events", "sales")
 
@@ -27,7 +27,6 @@ _MOVEMENT_EVENT_TYPES = {
 _LIFECYCLE_EVENT_TYPES = {
     EventType.PRODUCT_CREATED,
     EventType.PRODUCT_DELETED,
-    EventType.PRODUCT_REACTIVATED,
 }
 
 _VALID_EVENT_TYPES = _MOVEMENT_EVENT_TYPES | _LIFECYCLE_EVENT_TYPES
@@ -84,9 +83,6 @@ _EVENT_TYPE_ALIASES = {
     "product_deleted": EventType.PRODUCT_DELETED,
     "deleted": EventType.PRODUCT_DELETED,
     "baja": EventType.PRODUCT_DELETED,
-    "product_reactivated": EventType.PRODUCT_REACTIVATED,
-    "reactivated": EventType.PRODUCT_REACTIVATED,
-    "reactivado": EventType.PRODUCT_REACTIVATED,
 }
 
 _GENERIC_ADJUSTMENT_ALIASES = {
@@ -254,7 +250,7 @@ class InventoryData:
         if self._inventory is not None:
             products = self._query_inventory_products(filter, projection)
             if projection is not None and projection.to_dict():
-                return self._projected_rows(products, projection)
+                return self._projected_rows(products, projection, _QueryCompiler._PRODUCT_FIELDS)
             return self._products_to_dataframe(products)
 
         if self._df is not None:
@@ -277,7 +273,7 @@ class InventoryData:
         if self._inventory is not None:
             events = self._query_inventory_events(filter, projection)
             if projection is not None and projection.to_dict():
-                return self._projected_rows(events, projection)
+                return self._projected_rows(events, projection, _QueryCompiler._EVENT_FIELDS)
             return self._events_to_dataframe(events)
 
         if self._df is not None:
@@ -291,9 +287,9 @@ class InventoryData:
         raise RuntimeError("No hay una fuente de datos conectada")
 
     @staticmethod
-    def _projected_rows(rows, projection):
+    def _projected_rows(rows, projection, available):
         fields = projection.to_dict()
-        columns = list(fields) if 1 in fields.values() else None
+        columns = list(fields) if 1 in fields.values() else [field for field in available if field not in fields]
         df = pd.DataFrame.from_records(rows, columns=columns)
         if "timestamp" in df.columns:
             df["timestamp"] = pd.to_datetime(df["timestamp"].map(lambda value: pd.to_datetime(value, utc=True)), utc=True)
@@ -584,7 +580,7 @@ class InventoryData:
             raise TypeError("Los productos deben estar en una lista")
 
         if not products:
-            return pd.DataFrame()
+            return pd.DataFrame(columns=[*_QueryCompiler._PRODUCT_FIELDS, "unit_cost", "lead_time_days", "minimum_stock"])
 
         df = pd.DataFrame.from_records(products)
 
@@ -610,7 +606,7 @@ class InventoryData:
             raise TypeError("Los eventos deben estar en una lista")
 
         if not events:
-            return pd.DataFrame()
+            return pd.DataFrame(columns=[*_QueryCompiler._EVENT_FIELDS, "reason", "unit_price", "unit_cost"])
 
         df = pd.DataFrame.from_records(events)
 
@@ -1048,7 +1044,7 @@ class InventoryData:
         if filter is None:
             return df.copy()
         if not isinstance(filter, Filter):
-            raise TypeError("Se esperaba una instancia de Filter")
+            raise InvalidFilterError("Se esperaba una instancia de Filter")
 
         conditions = filter.to_dict()
         if not conditions or df.empty:
@@ -1067,7 +1063,7 @@ class InventoryData:
         if projection is None:
             return df.copy()
         if not isinstance(projection, Projection):
-            raise TypeError("Se esperaba una instancia de Projection")
+            raise InvalidProjectionError("Se esperaba una instancia de Projection")
 
         fields = projection.to_dict()
         if not fields:

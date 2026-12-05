@@ -105,13 +105,15 @@ class InventoryStatistics:
         return result[["product_id", "name", "category", "units_sold", "average_stock", "turnover"]].reset_index(drop=True)
 
     #Productos con stock >0 y sin (o con poca) demanda en los ultimos "days" dias
-    def dead_stock(self, days: int) -> pd.DataFrame:
+    def dead_stock(self, days: int, *, as_of: str | None = None) -> pd.DataFrame:
         if type(days) is not int:
             raise TypeError("Los días no son de tipo int")
         if days <= 0:
             raise ValueError("Los días son iguales o menores a 0")
         #El periodo va desde hace "days" dias hasta este instante
-        end_ts = pd.Timestamp.now(tz="UTC")
+        end_ts = pd.Timestamp.now(tz="UTC") if as_of is None else pd.to_datetime(as_of, utc=True)
+        if not isinstance(end_ts, pd.Timestamp) or pd.isna(end_ts):
+            raise ValueError("Fecha de referencia inválida")
         start_ts = end_ts - pd.Timedelta(days=days)
         #Las funciones de ventas reciben el periodo como texto
         start = start_ts.isoformat()

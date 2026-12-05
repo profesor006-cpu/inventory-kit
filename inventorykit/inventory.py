@@ -113,19 +113,6 @@ class Inventory:
             self._storage._rollback()
             raise
 
-    def _execute_batch(self, operation, items: list) -> list:
-        """Aplica una operación sobre una lista de elementos dentro de una única transacción."""
-        if not isinstance(items, list):
-            raise TypeError("El argumento del lote debe ser una lista")
-        self._storage._begin_write()
-        try:
-            results = [operation(item) for item in items]
-            self._storage._commit()
-            return results
-        except BaseException:
-            self._storage._rollback()
-            raise
-
 # ----------------------------------------------------------------------
 # Primitivas internas (Sin commit ni rollback por separado)
 # ----------------------------------------------------------------------
@@ -330,7 +317,9 @@ class Inventory:
             for p in products:
                 if not isinstance(p, dict):
                     raise TypeError("Cada elemento de products debe ser un diccionario")
-                prod_id = p.get("id")
+                if not {"id", "name"}.issubset(p):
+                    raise ValueError("Cada producto requiere id y name")
+                prod_id = p["id"]
                 if prod_id in seen_ids:
                     raise ValueError(f"ID duplicado dentro del mismo lote de entrada: {prod_id!r}")
                 seen_ids.add(prod_id)
@@ -379,6 +368,8 @@ class Inventory:
             for m in items:
                 if not isinstance(m, dict):
                     raise TypeError("Cada movimiento debe ser un diccionario")
+                if not {"id", "quantity"}.issubset(m):
+                    raise ValueError("Cada movimiento requiere id y quantity")
                 ev = self._receive_internal(
                     id=m["id"],
                     quantity=m["quantity"],
@@ -400,6 +391,8 @@ class Inventory:
             for m in items:
                 if not isinstance(m, dict):
                     raise TypeError("Cada movimiento debe ser un diccionario")
+                if not {"id", "quantity"}.issubset(m):
+                    raise ValueError("Cada movimiento requiere id y quantity")
                 prod_id = self._validate_text(m["id"], "id")
                 qty = self._validate_quantity(m["quantity"])
 
@@ -423,7 +416,7 @@ class Inventory:
 
     # Actualiza un solo producto que coincida con el filtro, dentro de una transacción.
     def update_one(self, filter: Filter, changes: dict) -> int:
-        self._validate_query(filter, None, None)
+        self._validate_update_filter(filter)
         self._validate_update(changes)
 
         def operation():
@@ -443,9 +436,7 @@ class Inventory:
 
     # Actualiza todos los productos que coincidan con el filtro, dentro de una única transacción.
     def update_many(self, filter: Filter, changes: dict) -> int:
-        self._validate_query(filter, None, None)
-        if filter is None or not filter.to_dict():
-            raise InvalidFilterError("update_many requiere un filtro explícito y no vacío")
+        self._validate_update_filter(filter)
         self._validate_update(changes)
 
         def operation():
@@ -482,16 +473,11 @@ class Inventory:
         if type(quantity) is not int or quantity < 0:
             raise ValueError("El stock mínimo debe ser un entero mayor o igual a cero.")
 
-        product = self.get_one(id)
-        attributes = dict(product.attributes)
-        attributes["minimum_stock"] = quantity
+        def operation():
+            self._update_internal(id, {"$set": {"minimum_stock": quantity}})
+            return self.get_one(id)
 
-        self._storage.conn.execute(
-            "UPDATE products SET attributes = ? WHERE id = ? AND active = 1",
-            (json.dumps(attributes), id)
-        )
-
-        return self.get_one(id)
+        return self._execute_transaction(operation)
 
     def low_stock(self) -> list[dict]:
         products = self._storage._list_products()
@@ -597,6 +583,18 @@ class Inventory:
 
         if type(skip) is not int or skip < 0:
             raise ValueError("Skip inválido")
+
+    def _validate_update_filter(self, filter: Filter) -> None:
+        self._validate_query(filter, None, None)
+
+        def nonempty(conditions):
+            return bool(conditions) and all(
+                all(nonempty(branch) for branch in value)
+                for key, value in conditions.items() if key in ("$and", "$or")
+            )
+
+        if filter is None or not nonempty(filter.to_dict()):
+            raise InvalidFilterError("La actualización requiere un filtro explícito y no vacío")
 
     # Valida los campos y atributos permitidos antes de realizar una actualización.
     def _validate_update(self, changes: dict) -> None:

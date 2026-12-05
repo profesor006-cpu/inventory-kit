@@ -5,7 +5,6 @@ from copy import deepcopy
 class EventType:
     PRODUCT_CREATED = "PRODUCT_CREATED"
     PRODUCT_DELETED = "PRODUCT_DELETED"
-    PRODUCT_REACTIVATED = "PRODUCT_REACTIVATED"
     STOCK_RECEIVED = "STOCK_RECEIVED"
     STOCK_REMOVED = "STOCK_REMOVED"
     STOCK_ADJUSTED_IN = "STOCK_ADJUSTED_IN"
@@ -50,7 +49,8 @@ class InventoryEvent:
 
     def __repr__(self):
         return (f"InventoryEvent(id={self.id!r}, product_id={self.product_id!r}, "
-                f"type={self.type!r}, quantity={self.quantity!r}, timestamp={self.timestamp!r})")
+                f"type={self.type!r}, quantity={self.quantity!r}, timestamp={self.timestamp!r}, "
+                f"attributes={self.attributes!r})")
 
     def __eq__(self, other):
         if not isinstance(other, InventoryEvent):

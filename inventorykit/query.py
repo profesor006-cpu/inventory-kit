@@ -183,8 +183,8 @@ class Projection:
                     "Nombre de campo inválido"
                 )
 
-        if type(value) is not int or value not in (0, 1):
-            raise InvalidProjectionError(
+            if type(value) is not int or value not in (0, 1):
+                raise InvalidProjectionError(
                     "Los valores deben ser 0 o 1"
                 )
 
@@ -242,7 +242,7 @@ class _QueryCompiler:
         "quantity", "timestamp", "attributes"
     )
 
-    def _resolve_field(self, field: str, entity: str) -> str:
+    def _resolve_field(self, field: str, entity: str, error_type=ValueError) -> str:
         if entity == "products":
             fields = self._PRODUCT_FIELDS
         elif entity == "events":
@@ -261,14 +261,14 @@ class _QueryCompiler:
                 or any(ord(c) < 32 for c in key)
                 for key in keys
             ):
-                raise ValueError("Ruta JSON inválida")
+                raise error_type("Ruta JSON inválida")
 
             path = "$" + "".join(f'."{key}"' for key in keys)
             path = path.replace("'", "''")
 
             return f"json_extract(q.attributes, '{path}')"
 
-        raise ValueError(f"Campo inválido: {field}")
+        raise error_type(f"Campo inválido: {field}")
 
 
     def _compile_filter(self, filter: Filter | None, entity: str) -> tuple[str, list]:
@@ -301,7 +301,7 @@ class _QueryCompiler:
 
 
     def _compile_condition(self, field: str, operator: str, value, entity: str) -> tuple[str, list]:
-        column = self._resolve_field(field, entity)
+        column = self._resolve_field(field, entity, InvalidFilterError)
 
         comparisons = {
             "$eq": "=",
@@ -386,7 +386,7 @@ class _QueryCompiler:
             requested = projection.to_dict()
 
             for field in requested:
-                self._resolve_field(field, entity)
+                self._resolve_field(field, entity, InvalidProjectionError)
 
             if 1 in requested.values():
                 selected = list(requested)
@@ -413,7 +413,7 @@ class _QueryCompiler:
         columns = []
 
         for field in selected:
-            expression = self._resolve_field(field, entity)
+            expression = self._resolve_field(field, entity, InvalidProjectionError)
             alias = field.replace('"', '""')
             columns.append(f'{expression} AS "{alias}"')
 
@@ -426,7 +426,7 @@ class _QueryCompiler:
         ordering = []
 
         for field, direction in fields.items():
-            column = self._resolve_field(field, entity)
+            column = self._resolve_field(field, entity, InvalidSortError)
             order = "ASC" if direction == 1 else "DESC"
 
             ordering.append(f"{column} {order}")
